@@ -1,0 +1,36 @@
+{
+  "name": "@hia-doc/javadoc-adapter",
+  "version": "0.1.0",
+  "description": "Convert JavaDoc extraction artifacts into HIA documents.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "hia",
+    "javadoc",
+    "adapter",
+    "documentation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mandolin/hia-javadoc.git",
+    "directory": "packages/javadoc-adapter"
+  },
+  "bugs": {
+    "url": "https://github.com/mandolin/hia-javadoc/issues"
+  },
+  "homepage": "https://github.com/mandolin/hia-javadoc/tree/main/packages/javadoc-adapter#readme",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@hia-doc/javadoc-spec": "0.1.0"
+  }
+}

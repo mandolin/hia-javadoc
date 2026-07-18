@@ -1,0 +1,41 @@
+{
+  "name": "@hia-doc/javadoc-runner",
+  "version": "0.1.0",
+  "description": "Standalone JavaDoc runner for generating HIA documentation artifacts.",
+  "type": "module",
+  "bin": {
+    "hia-javadoc": "./src/cli.mjs"
+  },
+  "license": "MIT",
+  "keywords": [
+    "hia",
+    "javadoc",
+    "runner",
+    "documentation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mandolin/hia-javadoc.git",
+    "directory": "packages/javadoc-runner"
+  },
+  "bugs": {
+    "url": "https://github.com/mandolin/hia-javadoc/issues"
+  },
+  "homepage": "https://github.com/mandolin/hia-javadoc/tree/main/packages/javadoc-runner#readme",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@hia-doc/java-doc-extractor": "0.1.0",
+    "@hia-doc/javadoc-adapter": "0.1.0",
+    "@hia-doc/javadoc-spec": "0.1.0"
+  }
+}

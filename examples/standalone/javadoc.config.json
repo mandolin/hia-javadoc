@@ -1,0 +1,16 @@
+{
+  "workspaceRoot": ".",
+  "outputDirectory": "dist/standalone",
+  "sourceVersion": "11",
+  "defaultLocale": "en",
+  "inputs": [
+    {
+      "kind": "java-source-root",
+      "sourceRoot": "examples/standalone/src",
+      "packages": ["com.example.docs"],
+      "artifactBasePath": "standalone-example",
+      "title": "Standalone JavaDoc Example",
+      "hiaDocumentId": "standalone-javadoc-example"
+    }
+  ]
+}

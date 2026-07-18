@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+temp/
+**/.cache/
+fixtures/out/
+examples/standalone/dist/
+*.tgz
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store

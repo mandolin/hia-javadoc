@@ -1,0 +1,26 @@
+{
+  "name": "@hia-doc/hia-javadoc-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Workspace for HIA JavaDoc documentation packages.",
+  "license": "MIT",
+  "scripts": {
+    "build:helper": "node scripts/build-helper.cjs",
+    "build:fixtures": "node scripts/build-fixtures.cjs",
+    "check:fixtures": "node scripts/check-fixtures.cjs",
+    "check:skeleton": "node scripts/check-skeleton.cjs",
+    "check:standalone": "node scripts/check-standalone.cjs",
+    "check:syntax": "node --check scripts/build-helper.cjs && node --check scripts/build-fixtures.cjs && node --check scripts/check-fixtures.cjs && node --check scripts/check-license-audit.cjs && node --check scripts/check-skeleton.cjs && node --check scripts/check-standalone.cjs && node --check packages/javadoc-spec/src/index.mjs && node --check packages/java-doc-extractor/src/index.mjs && node --check packages/javadoc-adapter/src/index.mjs && node --check packages/javadoc-runner/src/schema.mjs && node --check packages/javadoc-runner/src/index.mjs && node --check packages/javadoc-runner/src/cli.mjs && node --check packages/javadoc-producer/src/index.mjs",
+    "license:audit": "node scripts/check-license-audit.cjs",
+    "release:gate": "npm run check:syntax && npm run build:helper && npm run build:fixtures && npm run check:skeleton && npm run check:fixtures && npm run smoke:standalone && npm run check:standalone && npm run license:audit && npm test",
+    "smoke:standalone": "node packages/javadoc-runner/src/cli.mjs --config examples/standalone/javadoc.config.json",
+    "test": "node --test test/javadoc-fixture.test.mjs",
+    "test:all": "npm run release:gate"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

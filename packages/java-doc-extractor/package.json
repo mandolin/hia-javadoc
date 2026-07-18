@@ -1,0 +1,37 @@
+{
+  "name": "@hia-doc/java-doc-extractor",
+  "version": "0.1.0",
+  "description": "Doclet-backed JavaDoc extraction helper for HIA.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "hia",
+    "javadoc",
+    "doclet",
+    "java"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mandolin/hia-javadoc.git",
+    "directory": "packages/java-doc-extractor"
+  },
+  "bugs": {
+    "url": "https://github.com/mandolin/hia-javadoc/issues"
+  },
+  "homepage": "https://github.com/mandolin/hia-javadoc/tree/main/packages/java-doc-extractor#readme",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "tools",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@hia-doc/javadoc-spec": "0.1.0"
+  }
+}

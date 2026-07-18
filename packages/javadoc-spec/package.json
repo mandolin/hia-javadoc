@@ -1,0 +1,33 @@
+{
+  "name": "@hia-doc/javadoc-spec",
+  "version": "0.1.0",
+  "description": "Shared JavaDoc extraction contract constants for HIA.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "hia",
+    "javadoc",
+    "java",
+    "documentation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mandolin/hia-javadoc.git",
+    "directory": "packages/javadoc-spec"
+  },
+  "bugs": {
+    "url": "https://github.com/mandolin/hia-javadoc/issues"
+  },
+  "homepage": "https://github.com/mandolin/hia-javadoc/tree/main/packages/javadoc-spec#readme",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
+}

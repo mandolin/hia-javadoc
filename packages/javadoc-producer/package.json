@@ -1,0 +1,36 @@
+{
+  "name": "@hia-doc/javadoc-producer",
+  "version": "0.1.0",
+  "description": "HIA producer descriptor for JavaDoc documentation.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "hia",
+    "javadoc",
+    "producer",
+    "documentation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mandolin/hia-javadoc.git",
+    "directory": "packages/javadoc-producer"
+  },
+  "bugs": {
+    "url": "https://github.com/mandolin/hia-javadoc/issues"
+  },
+  "homepage": "https://github.com/mandolin/hia-javadoc/tree/main/packages/javadoc-producer#readme",
+  "exports": {
+    ".": "./src/index.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "dependencies": {
+    "@hia-doc/javadoc-runner": "0.1.0"
+  }
+}
