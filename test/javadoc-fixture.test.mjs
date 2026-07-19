@@ -32,6 +32,10 @@ test("extracts JavaDoc comments through the official Doclet helper", async () =>
 
     const hia = javadocExtractionToHiaDocument(artifact, { title: "Fixture JavaDoc" });
     assert.equal(hia.profile.id, "javadoc");
+    assert.ok(Array.isArray(hia.nodes[0].symbolIds));
+    assert.ok(!("children" in hia.nodes[0]));
+    assert.ok(hia.symbols.every((symbol) => symbol.name));
+    assert.ok(hia.symbols.every((symbol) => !("summary" in symbol) || symbol.summary));
     assert.ok(hia.symbols.some((symbol) => symbol.source?.definedIn?.language === "java"));
   } finally {
     await rm(tempRoot, { force: true, recursive: true });

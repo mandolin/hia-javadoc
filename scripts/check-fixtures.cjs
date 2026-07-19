@@ -35,6 +35,12 @@ for (const symbol of extraction.symbols) {
 assert.equal(hia.schemaVersion, "0.2.0");
 assert.equal(hia.profile.id, "javadoc");
 assert.ok(hia.symbols.length >= extraction.symbols.length);
+assert.ok(Array.isArray(hia.nodes[0].symbolIds), "HIA root node must reference symbols through symbolIds.");
+assert.ok(!("children" in hia.nodes[0]), "HIA root node must not use string children.");
+for (const symbol of hia.symbols) {
+  assert.ok(symbol.name, `HIA symbol must have a non-empty name: ${symbol.id}`);
+  assert.ok(!("summary" in symbol) || symbol.summary, `HIA symbol summary must be omitted or non-empty: ${symbol.id}`);
+}
 assert.equal(result.contract, "documentation-producer-result");
 assert.equal(result.status, "success");
 
