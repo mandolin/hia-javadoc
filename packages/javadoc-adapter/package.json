@@ -1,6 +1,6 @@
 {
   "name": "@hia-doc/javadoc-adapter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Convert JavaDoc extraction artifacts into HIA documents.",
   "type": "module",
   "license": "MIT",

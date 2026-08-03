@@ -1,6 +1,6 @@
 {
   "name": "@hia-doc/javadoc-runner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Standalone JavaDoc runner for generating HIA documentation artifacts.",
   "type": "module",
   "bin": {
@@ -35,7 +35,7 @@
   ],
   "dependencies": {
     "@hia-doc/java-doc-extractor": "0.1.0",
-    "@hia-doc/javadoc-adapter": "0.1.0",
+    "@hia-doc/javadoc-adapter": "0.1.1",
     "@hia-doc/javadoc-spec": "0.1.0"
   }
 }

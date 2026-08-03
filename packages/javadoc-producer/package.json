@@ -1,6 +1,6 @@
 {
   "name": "@hia-doc/javadoc-producer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "HIA producer descriptor for JavaDoc documentation.",
   "type": "module",
   "license": "MIT",
@@ -31,6 +31,6 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@hia-doc/javadoc-runner": "0.1.0"
+    "@hia-doc/javadoc-runner": "0.1.1"
   }
 }

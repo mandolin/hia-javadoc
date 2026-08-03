@@ -8,7 +8,7 @@ import { JAVADOC_INPUT_KINDS, JAVADOC_OUTPUT_KINDS, runJavaDoc } from "@hia-doc/
 export const javadocProducer = Object.freeze({
   id: "javadoc",
   packageName: "@hia-doc/javadoc-producer",
-  version: "0.1.0",
+  version: "0.1.1",
   inputKinds: JAVADOC_INPUT_KINDS,
   outputKinds: JAVADOC_OUTPUT_KINDS,
   produce: runJavaDoc

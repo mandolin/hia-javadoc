@@ -17,10 +17,20 @@ export { JAVADOC_INPUT_KINDS, JAVADOC_OUTPUT_KINDS } from "./schema.mjs";
  * @param {object} config <lang><en>Runner configuration.</en><zh-CN>Runner 配置。</zh-CN></lang>
  * @param {string} config.workspaceRoot <lang><en>Workspace root used for relative paths.</en><zh-CN>用于相对路径计算的工作区根目录。</zh-CN></lang>
  * @param {string} [config.outputDirectory="dist/hia-javadoc"] <lang><en>Output directory.</en><zh-CN>输出目录。</zh-CN></lang>
+ * @param {string} [config.sourceVersion="11"] <lang><zh-CN>传给 `javadoc` 的 Java source version。</zh-CN><en>Java source version passed to `javadoc`.</en></lang>
+ * @param {string} [config.defaultLocale="en"] <lang><zh-CN>全部 input 默认使用的 BCP 47 content locale。</zh-CN><en>Default BCP 47 content locale for all inputs.</en></lang>
+ * @param {object} [config.sourcePresentation] <lang><zh-CN>全部 input 默认使用的 owner-local source presentation 策略。</zh-CN><en>Default owner-local source presentation policy for all inputs.</en></lang>
+ * @param {boolean} [config.clean=true] <lang><zh-CN>生成前是否清理 output directory。</zh-CN><en>Whether to clean the output directory before generation.</en></lang>
  * @param {Array<object>} config.inputs <lang><en>JavaDoc inputs.</en><zh-CN>JavaDoc 输入列表。</zh-CN></lang>
+ * @param {"java-source-root"} config.inputs[].kind <lang><zh-CN>固定 input kind。</zh-CN><en>Fixed input kind.</en></lang>
+ * @param {string} config.inputs[].sourceRoot <lang><zh-CN>相对 workspace root 的 Java source root。</zh-CN><en>Java source root relative to the workspace root.</en></lang>
+ * @param {string[]} [config.inputs[].packages] <lang><zh-CN>传给 `javadoc` 的 package 列表。</zh-CN><en>Package list passed to `javadoc`.</en></lang>
+ * @param {string[]} [config.inputs[].sourceFiles] <lang><zh-CN>显式 source file 列表。</zh-CN><en>Explicit source-file list.</en></lang>
+ * @param {object} [config.inputs[].sourcePresentation] <lang><zh-CN>该 input 的 source presentation 覆盖。</zh-CN><en>Source presentation override for this input.</en></lang>
  * @returns {Promise<object>} <lang><en>Producer-result manifest.</en><zh-CN>producer-result 清单。</zh-CN></lang>
  * @throws {Error} <lang><en>Thrown when extraction or artifact writing fails.</en><zh-CN>抽取或产物写入失败时抛出。</zh-CN></lang>
  * @lang zh-CN 执行 JavaDoc 文档化流水线，生成 extraction、HIA document 与结果清单。
+ * @lang en Runs the JavaDoc documentation pipeline and writes extraction, HIA document, and producer-result artifacts.
  */
 export async function runJavaDoc(config) {
   const normalized = normalizeRunConfig(validateJavaDocRunnerConfig(config));
@@ -49,7 +59,8 @@ export async function runJavaDoc(config) {
     const hiaDocument = javadocExtractionToHiaDocument(extraction, {
       documentId: input.hiaDocumentId ?? `${baseName}-hia-document`,
       title: input.title ?? baseName,
-      defaultLocale: input.defaultLocale ?? normalized.defaultLocale
+      defaultLocale: input.defaultLocale ?? normalized.defaultLocale,
+      sourcePresentation: input.sourcePresentation ?? normalized.sourcePresentation
     });
 
     await writeJson(hiaPath, hiaDocument);
@@ -73,7 +84,7 @@ export async function runJavaDoc(config) {
     producer: {
       id: "javadoc",
       packageName: "@hia-doc/javadoc-runner",
-      version: "0.1.0"
+      version: "0.1.1"
     },
     status: "success",
     workspaceRoot: normalized.workspaceRoot,
@@ -94,6 +105,7 @@ function normalizeRunConfig(config) {
     outputDirectory: path.resolve(workspaceRoot, config.outputDirectory ?? "dist/hia-javadoc"),
     sourceVersion: String(config.sourceVersion ?? "11"),
     defaultLocale: config.defaultLocale ?? "en",
+    sourcePresentation: config.sourcePresentation,
     clean: config.clean !== false,
     inputs: config.inputs.map((input) => ({
       ...input,

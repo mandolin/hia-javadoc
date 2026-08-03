@@ -34,15 +34,39 @@ for (const symbol of extraction.symbols) {
 
 assert.equal(hia.schemaVersion, "0.2.0");
 assert.equal(hia.profile.id, "javadoc");
+assert.equal(hia.metadata.sourcePresentation.contract, "javadoc-source-presentation");
+assert.equal(hia.metadata.sourcePresentation.version, "0.1.0-draft");
+assert.equal(hia.metadata.sourcePresentation.selectedMode, "link");
+assert.equal(hia.metadata.sourcePresentation.linkTemplateConfigured, false);
+assert.equal(hia.metadata.sourcePresentation.accessibility.status, "not-applicable");
+assert.equal(hia.metadata.sourcePresentation.privacy.sourcesContentPolicy, "none");
+assert.equal(hia.metadata.sourcePresentation.privacy.fetchEnabled, false);
 assert.ok(hia.symbols.length >= extraction.symbols.length);
 assert.ok(Array.isArray(hia.nodes[0].symbolIds), "HIA root node must reference symbols through symbolIds.");
 assert.ok(!("children" in hia.nodes[0]), "HIA root node must not use string children.");
 for (const symbol of hia.symbols) {
   assert.ok(symbol.name, `HIA symbol must have a non-empty name: ${symbol.id}`);
   assert.ok(!("summary" in symbol) || symbol.summary, `HIA symbol summary must be omitted or non-empty: ${symbol.id}`);
+  assert.equal(symbol.metadata.sourcePresentation.contract, "javadoc-source-presentation");
+  assert.equal(symbol.metadata.sourcePresentation.mode, "link");
+  assert.equal(symbol.metadata.sourcePresentation.provenance.sourceTool, "jdk.javadoc.doclet.Doclet");
+  if (symbol.source) {
+    assert.ok(["high", "medium"].includes(symbol.metadata.sourcePresentation.confidence.level));
+    assert.equal(symbol.source.definedIn.link.enabled, false);
+  } else {
+    assert.equal(symbol.metadata.sourcePresentation.confidence.level, "none");
+    assert.equal(symbol.metadata.sourcePresentation.resolution.status, "unresolved");
+  }
 }
+assert.ok(hia.symbols.some((symbol) => symbol.metadata.sourcePresentation.resolution.status === "metadata-only"));
+assert.ok(hia.symbols.some((symbol) => symbol.metadata.sourcePresentation.resolution.status === "unresolved"));
+const serializedHia = JSON.stringify(hia);
+assert.equal(serializedHia.includes("sourceLinkTemplate"), false);
+assert.equal(serializedHia.includes('"sourcesContent"'), false);
+assert.equal(serializedHia.includes('"fetchUrl"'), false);
 assert.equal(result.contract, "documentation-producer-result");
 assert.equal(result.status, "success");
+assert.equal(result.producer.version, "0.1.1");
 
 console.log("JavaDoc fixture check passed.");
 
