@@ -1,6 +1,6 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { extractJavaDoc } from "@hia-doc/java-doc-extractor";
+import { extractJavaDoc, validateJavaDocSourceInputs } from "@hia-doc/java-doc-extractor";
 import { javadocExtractionToHiaDocument } from "@hia-doc/javadoc-adapter";
 import {
   JAVADOC_OUTPUT_KINDS,
@@ -34,6 +34,18 @@ export { JAVADOC_INPUT_KINDS, JAVADOC_OUTPUT_KINDS } from "./schema.mjs";
  */
 export async function runJavaDoc(config) {
   const normalized = normalizeRunConfig(validateJavaDocRunnerConfig(config));
+  // <lang><zh-CN>先核对整批输入，任何一个越界都应在清理旧工件或生成新工件前失败。</zh-CN><en>Preflight the entire batch so any source escape fails before cleanup or artifact generation.</en></lang>
+  const sourceRequests = normalized.inputs.map((input) => ({
+    workspaceRoot: normalized.workspaceRoot,
+    sourceRoots: [input.sourceRoot],
+    packages: input.packages ?? [],
+    sourceFiles: input.sourceFiles ?? [],
+    sourceVersion: input.sourceVersion ?? normalized.sourceVersion
+  }));
+  for (const request of sourceRequests) {
+    validateJavaDocSourceInputs(request);
+  }
+
   if (normalized.clean) {
     await rm(normalized.outputDirectory, { force: true, recursive: true });
   }
@@ -42,19 +54,12 @@ export async function runJavaDoc(config) {
   const produced = [];
   const diagnostics = [];
 
-  for (const input of normalized.inputs) {
+  for (const [index, input] of normalized.inputs.entries()) {
     const baseName = input.artifactBasePath ?? input.name ?? "javadoc";
     const extractionPath = path.join(normalized.outputDirectory, `${baseName}.javadoc.json`);
     const hiaPath = path.join(normalized.outputDirectory, `${baseName}.hia.json`);
 
-    const extraction = extractJavaDoc({
-      workspaceRoot: normalized.workspaceRoot,
-      sourceRoots: [input.sourceRoot],
-      packages: input.packages ?? [],
-      sourceFiles: input.sourceFiles ?? [],
-      outputPath: extractionPath,
-      sourceVersion: input.sourceVersion ?? normalized.sourceVersion
-    });
+    const extraction = extractJavaDoc({ ...sourceRequests[index], outputPath: extractionPath });
 
     const hiaDocument = javadocExtractionToHiaDocument(extraction, {
       documentId: input.hiaDocumentId ?? `${baseName}-hia-document`,
@@ -94,7 +99,8 @@ export async function runJavaDoc(config) {
   };
 
   const resultPath = path.join(normalized.outputDirectory, "javadoc.producer-result.json");
-  await writeJson(resultPath, result);
+  // <lang><zh-CN>内存回执供本机调用方定位，磁盘回执通常随公开工件保存，只记录工作区锚点。</zh-CN><en>The in-memory receipt locates the local workspace. The on-disk receipt can accompany public artifacts and carries only a workspace-relative anchor.</en></lang>
+  await writeJson(resultPath, { ...result, workspaceRoot: "." });
   return result;
 }
 

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { extractJavaDoc } from "../packages/java-doc-extractor/src/index.mjs";
+import { extractJavaDoc, validateJavaDocSourceInputs } from "../packages/java-doc-extractor/src/index.mjs";
 import { javadocExtractionToHiaDocument } from "../packages/javadoc-adapter/src/index.mjs";
 import { runJavaDoc } from "../packages/javadoc-runner/src/index.mjs";
 import { javadocProducer } from "../packages/javadoc-producer/src/index.mjs";
@@ -88,6 +88,10 @@ test("runs JavaDoc producer through the standalone runner", async () => {
     assert.equal(result.status, "success");
     assert.ok(result.produced.some((entry) => entry.kind === "hia-document"));
     assert.equal(result.producer.version, "0.1.1");
+    assert.equal(result.workspaceRoot, repoRoot);
+    const receipt = JSON.parse(await readFile(path.join(tempRoot, "javadoc.producer-result.json"), "utf8"));
+    assert.equal(receipt.workspaceRoot, ".");
+    assert.ok(receipt.produced.every(({ path: locator }) => !path.isAbsolute(locator)));
 
     const hia = JSON.parse(await readFile(path.join(tempRoot, "fixture.hia.json"), "utf8"));
     assert.equal(hia.defaultLocale, "zh-CN");
@@ -282,3 +286,164 @@ function createSourcePresentationArtifact(sourceOverrides = {}) {
     diagnostics: []
   };
 }
+
+/**
+ * @lang zh-CN 旧工件中无树位置、旧零值及残缺范围均可读取，且只保留可验证的源码位置。
+ * @lang en Legacy artifacts with no tree, zero sentinels or incomplete ranges remain readable and retain only verifiable source coordinates.
+ */
+test("normalizes legacy source positions without inventing an anchor", () => {
+  const partialPath = "src/Coordinates.java";
+  const response = javadocExtractionToHiaDocument({
+    contract: "javadoc-extraction",
+    version: "0.1.0-draft",
+    symbols: [
+      { id: "module", source: null },
+      { id: "implicit", source: { path: partialPath, range: { start: { line: 0, column: 0 }, end: { line: 0, column: 0 } } } },
+      { id: "line-only", source: { path: partialPath, range: { start: { line: 6, column: 0 }, end: { line: 9, column: -1 } } } },
+      { id: "reversed", source: { path: partialPath, range: { start: { line: 8, column: 4 }, end: { line: 8, column: 2 } } } },
+      { id: "precise", source: { path: partialPath, rangeSource: "javadoc-doclet-tree", range: { start: { line: 10, column: 3 }, end: { line: 10, column: 8 } } } },
+      { id: "unsafe-line-number", source: { path: partialPath, range: { start: { line: Number.MAX_SAFE_INTEGER + 1 } } } }
+    ]
+  }, {
+    sourcePresentation: {
+      sourceLinkTemplate: "https://example.test/{gitRevision}/{path}#L{line}",
+      gitRevision: "known"
+    }
+  });
+  const [missing, implicit, partial, reversed, precise, unsafe] = response.symbols;
+  assert.ok(!Object.hasOwn(missing, "source"));
+  for (const node of [implicit, unsafe]) {
+    assert.ok(!Object.hasOwn(node, "source"));
+    assert.deepEqual(node.metadata.sourceFile, { relativePath: partialPath });
+    assert.equal(node.metadata.sourcePresentation.link.enabled, false);
+  }
+  assert.deepEqual(partial.source.definedIn.position, { line: 6 });
+  assert.equal(partial.source.definedIn.link.lineUrl, "https://example.test/known/src/Coordinates.java#L6");
+  assert.ok(!Object.hasOwn(partial.source.definedIn, "range"));
+  assert.deepEqual(reversed.source.definedIn.position, { line: 8, column: 4 });
+  assert.ok(!Object.hasOwn(reversed.source.definedIn, "range"));
+  assert.deepEqual(precise.source.definedIn.range, {
+    start: { line: 10, column: 3 },
+    end: { line: 10, column: 8 }
+  });
+
+  const [fileOnly] = javadocExtractionToHiaDocument({
+    contract: "javadoc-extraction",
+    version: "0.1.0-draft",
+    symbols: [{ id: "file-only", source: { path: partialPath } }]
+  }, {
+    sourcePresentation: {
+      sourceLinkTemplate: "https://example.test/{gitRevision}/{path}",
+      gitRevision: "known"
+    }
+  }).symbols;
+  assert.ok(!Object.hasOwn(fileOnly, "source"));
+  assert.equal(fileOnly.metadata.sourceFile.link.fileUrl, "https://example.test/known/src/Coordinates.java");
+});
+
+/**
+ * @lang zh-CN 包选择和显式文件都遵守 Java 可见性，公开类型内的私有成员和非公开类型的公共成员均不进入产物。
+ * @lang en Package and explicit-file selection honor Java accessibility, omitting private members and public members of inaccessible types.
+ */
+test("publishes only accessible Java API symbols", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "hia-javadoc-visibility-"));
+  try {
+    const sourceRoot = path.join(tempRoot, "src", "demo");
+    const sourceFile = path.join(sourceRoot, "Subject.java");
+    await mkdir(sourceRoot, { recursive: true });
+    await writeFile(sourceFile, `package demo;
+      /** Visible API. */ public class Subject {
+        /** Public canary. */ public void publicMember() {}
+        /** Protected canary. 受保护成员 😀。
+         * @return 真实返回值
+         */ protected int protectedMember() { return 1; }
+        /** Private canary. */ private void privateMember() {}
+        /** Package canary. */ void packageMember() {}
+        /** Hidden type canary. */ private static class Hidden {
+          /** Hidden child canary. */ public void publicChild() {}
+        }
+      }
+      /** Hidden top canary. */ class Internal {
+        /** Hidden arm canary. */ public void publicArm() {}
+      }`);
+    for (const [kind, selection] of [["packages", { packages: ["demo"] }], ["file", { sourceFiles: [sourceFile] }]]) {
+      const extraction = extractJavaDoc({
+        workspaceRoot: tempRoot, sourceRoots: ["src"], outputPath: path.join(tempRoot, kind + ".json"), ...selection
+      });
+      const protectedMember = extraction.symbols.find(({ name }) => name === "protectedMember");
+      assert.match(protectedMember.comment.body, /受保护成员 😀/);
+      assert.equal(protectedMember.comment.tags[0].text, "真实返回值");
+      const hia = javadocExtractionToHiaDocument(extraction);
+      for (const artifact of [extraction, hia]) {
+        assert.ok(artifact.symbols.some((symbol) => symbol.name === "protectedMember"));
+        assert.ok(artifact.symbols.some((symbol) => symbol.name === "publicMember"));
+        assert.doesNotMatch(JSON.stringify(artifact), /privateMember|packageMember|Hidden|Internal|Private canary|Package canary/);
+      }
+      assert.ok(extraction.symbols.some((symbol) => symbol.source?.path && !("range" in symbol.source)));
+      assert.ok(extraction.symbols.every((symbol) => !symbol.source?.range ||
+        [symbol.source.range.start, symbol.source.range.end].every(({ line, column }) => line > 0 && column > 0)));
+    }
+  } finally {
+    await rm(tempRoot, { force: true, recursive: true });
+  }
+});
+
+/**
+ * @lang zh-CN 直接、相对、链接和包搜索入口必须在编译或清理旧产物前拒绝越界。
+ * @lang en Direct, relative, linked, and package search inputs must reject escapes before helper compilation or output cleanup.
+ */
+test("rejects out-of-workspace Java input before creating or cleaning artifacts", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "hia-javadoc-boundary-"));
+  try {
+    const workspaceRoot = path.join(tempRoot, "workspace");
+    const sourceRoot = path.join(workspaceRoot, "src");
+    const outside = path.join(tempRoot, "outside");
+    const detached = path.join(outside, "Detached.java");
+    const outputPath = path.join(workspaceRoot, "new-output", "artifact.json");
+    const helperBuildDirectory = path.join(workspaceRoot, "new-helper");
+    await mkdir(sourceRoot, { recursive: true });
+    await mkdir(outside);
+    await writeFile(detached, "package leak; /** Outside canary. */ public class Detached {}");
+    const directoryLink = process.platform === "win32" ? "junction" : "dir";
+    await symlink(outside, path.join(sourceRoot, "leak"), directoryLink);
+    const workspaceAlias = path.join(tempRoot, "authorized-alias");
+    await symlink(workspaceRoot, workspaceAlias, directoryLink);
+    await writeFile(path.join(sourceRoot, "Local.java"), "/** In bounds. */ public class Local {}");
+    const local = validateJavaDocSourceInputs({
+      workspaceRoot: workspaceAlias,
+      sourceRoots: [path.join(workspaceAlias, "src")],
+      sourceFiles: ["src/Local.java"]
+    });
+    assert.equal(local.sourceFiles[0], path.join(local.workspaceRoot, "src", "Local.java"));
+
+    const base = { workspaceRoot, sourceRoots: ["src"], outputPath, helperBuildDirectory };
+    for (const selection of [
+      { sourceFiles: [detached] },
+      { sourceFiles: ["../outside/Detached.java"] },
+      { sourceFiles: ["src/leak/Detached.java"] },
+      { sourceRoots: [outside], packages: ["leak"] },
+      { packages: ["leak"] },
+      { packages: ["@outside"] }
+    ]) {
+      assert.throws(() => extractJavaDoc({ ...base, ...selection }), /JAVADOC_(SOURCE|PACKAGE)_/);
+    }
+    await assert.rejects(stat(outputPath), { code: "ENOENT" });
+    await assert.rejects(stat(helperBuildDirectory), { code: "ENOENT" });
+
+    const existingOutputs = path.join(workspaceRoot, "saved");
+    const marker = path.join(existingOutputs, "existing.json");
+    await mkdir(existingOutputs);
+    await writeFile(marker, "existing");
+    await assert.rejects(runJavaDoc({
+      workspaceRoot,
+      outputDirectory: existingOutputs,
+      inputs: [
+        { kind: "java-source-root", sourceRoot: "src", packages: ["not.a.real.package"] },
+        { kind: "java-source-root", sourceRoot: "src", packages: ["leak"] }
+      ]
+    }), /JAVADOC_SOURCE_/);
+    assert.equal(await readFile(marker, "utf8"), "existing");
+  } finally {
+    await rm(tempRoot, { force: true, recursive: true });
+  }
+});

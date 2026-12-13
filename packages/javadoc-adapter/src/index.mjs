@@ -126,7 +126,6 @@ function toHiaSymbol(symbol, defaultLocale, sourcePresentationPolicy) {
     name,
     title,
     content: buildContent(symbol, defaultLocale),
-    source: buildSource(symbol.source, sourcePresentation),
     metadata: {
       language: "java",
       elementKind: symbol.elementKind,
@@ -137,6 +136,15 @@ function toHiaSymbol(symbol, defaultLocale, sourcePresentationPolicy) {
     }
   };
 
+  // <lang><zh-CN>HIA 定义位置必须有行号，文件级事实和显式文件链接留在 JavaDoc 元数据。</zh-CN><en>HIA definition locations require a line. File-only provenance and explicit file links remain in JavaDoc metadata.</en></lang>
+  if (sourcePresentation.position) {
+    node.source = buildSource(sourcePresentation);
+  } else if (sourcePresentation.relativePath) {
+    node.metadata.sourceFile = { relativePath: sourcePresentation.relativePath };
+    if (sourcePresentation.link) {
+      node.metadata.sourceFile.link = sourcePresentation.link;
+    }
+  }
   if (text) {
     node.summary = text;
   }
@@ -187,24 +195,17 @@ function buildContent(symbol, defaultLocale) {
 /**
  * 将 Doclet location 映射为 HIA source metadata。
  *
- * @param {object|null|undefined} source <lang><zh-CN>Doclet source location。</zh-CN><en>Doclet source location.</en></lang>
- * @param {object} sourcePresentation <lang><zh-CN>逐符号呈现解析结果。</zh-CN><en>Per-symbol presentation resolution.</en></lang>
- * @returns {object|null} <lang><zh-CN>HIA source metadata；无位置时为 `null`。</zh-CN><en>HIA source metadata, or `null` when no location exists.</en></lang>
+ * @param {object} sourcePresentation <lang><zh-CN>带安全相对路径及可靠起点的逐符号解析结果。</zh-CN><en>Per-symbol resolution with a safe relative path and a verified start.</en></lang>
+ * @returns {object} <lang><zh-CN>带有效定义位置的 HIA 源码元数据。</zh-CN><en>HIA source metadata with a valid definition position.</en></lang>
  * @lang zh-CN `none` 保留 public-safe provenance metadata，但不会附加 link；`link` 未解析时只保留 disabled marker。
  * @lang en `none` retains public-safe provenance metadata without a link; unresolved `link` keeps only a disabled marker.
  */
-function buildSource(source, sourcePresentation) {
-  if (!source) {
-    return null;
+function buildSource(sourcePresentation) {
+  const { relativePath, position, range } = sourcePresentation;
+  const definedIn = { kind: "defined-in", relativePath, language: "java", position };
+  if (range) {
+    definedIn.range = range;
   }
-
-  const definedIn = {
-    kind: "defined-in",
-    relativePath: sourcePresentation.relativePath,
-    language: "java",
-    position: source.range?.start ?? null,
-    range: source.range ?? null
-  };
 
   if (sourcePresentation.profile.mode === "link") {
     definedIn.link = sourcePresentation.link ?? {
@@ -280,8 +281,11 @@ function buildDocumentSourcePresentationProfile(policy, defaultLocale) {
  */
 function resolveSymbolSourcePresentation(source, policy, defaultLocale) {
   const relativePath = source ? normalizePublicRelativePath(source.path) : null;
-  const rangeSource = nonEmpty(source?.rangeSource) ?? "unresolved";
-  const line = normalizePositiveInteger(source?.range?.start?.line);
+  // <lang><zh-CN>链接、置信度和 HIA 位置必须依据同一份已验证的起点。</zh-CN><en>Links, confidence, and HIA coordinates must use the same validated start.</en></lang>
+  const position = normalizeSourcePosition(source?.range?.start);
+  const range = normalizeSourceRange(source?.range, position);
+  const line = position?.line ?? null;
+  const rangeSource = position ? nonEmpty(source?.rangeSource) ?? "unresolved" : "unresolved";
   const confidence = resolveSourceConfidence(relativePath, line, rangeSource);
   const provenance = {
     sourceTool: "jdk.javadoc.doclet.Doclet",
@@ -308,6 +312,8 @@ function resolveSymbolSourcePresentation(source, policy, defaultLocale) {
 
   return {
     relativePath,
+    position,
+    range,
     openMode: policy.openMode,
     link,
     profile: {
@@ -590,5 +596,39 @@ function optionalNonEmptyString(value, fieldName) {
  * @lang en Invalid line numbers preserve metadata-only fallback instead of fabricating a line.
  */
 function normalizePositiveInteger(value) {
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * @lang zh-CN 正整数行号可独立定位。旧产物中的零列或无效列不会成为 HIA 锚点。
+ * @lang en A positive integer line can locate a symbol on its own. Zero or invalid legacy columns never become HIA anchors.
+ * @param {object|undefined} value <lang><zh-CN>Doclet 位置输入。</zh-CN><en>Doclet position input.</en></lang>
+ * @returns {{line: number, column?: number}|undefined} <lang><zh-CN>可用位置或无位置。</zh-CN><en>A usable position, or no position.</en></lang>
+ */
+function normalizeSourcePosition(value) {
+  const line = normalizePositiveInteger(value?.line);
+  const column = normalizePositiveInteger(value?.column);
+  if (line === null) {
+    return undefined;
+  }
+  return column === null ? { line } : { line, column };
+}
+
+/**
+ * @lang zh-CN 仅保留完整、正向的范围。可选列可省略，已知无效列只能退回独立起点。
+ * @lang en Keeps complete, ordered ranges. Omitted columns are supported, while a known invalid column leaves only the independent start.
+ * @param {object|undefined} value <lang><zh-CN>旧或新 Doclet 范围。</zh-CN><en>Legacy or current Doclet range.</en></lang>
+ * @param {{line: number, column?: number}|undefined} start <lang><zh-CN>已验证的起点。</zh-CN><en>Validated start.</en></lang>
+ * @returns {object|undefined} <lang><zh-CN>与 HIA 核心兼容的范围。</zh-CN><en>Range compatible with HIA core.</en></lang>
+ */
+function normalizeSourceRange(value, start) {
+  const end = normalizeSourcePosition(value?.end);
+  if (!start || !end || start.column !== value.start.column || end.column !== value.end.column) {
+    return undefined;
+  }
+
+  // <lang><zh-CN>核心验证器在同一行以第 1 列比较省略的列，不把该值写回工件。</zh-CN><en>Core validation compares omitted columns as column 1 on the same line without writing that value to the artifact.</en></lang>
+  const ordered = start.line < end.line ||
+    (start.line === end.line && (start.column ?? 1) <= (end.column ?? 1));
+  return ordered ? { start, end } : undefined;
 }

@@ -14,3 +14,10 @@ provide a credential-free HTTPS template containing `{path}`, optional
 
 中文：无模板的 `link` 会安全降级为 metadata-only；`none` 必须显式选择。
 runner 不支持 `embed`、`fetch`、Git 自动探测或网络读取。
+
+The on-disk `javadoc.producer-result.json` uses `.` as its workspace anchor and
+lists outputs relative to the output directory. The `runJavaDoc()` return value
+retains the local workspace path for programmatic callers.
+
+中文说明：写入磁盘的结果清单以 `.` 标记工作区，输出路径相对目标目录。
+`runJavaDoc()` 的内存返回值仍提供本地工作区路径。

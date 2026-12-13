@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,10 +65,10 @@ export function extractJavaDoc(request) {
   const outputDirectory = path.dirname(normalized.outputPath);
   mkdirSyncRecursive(outputDirectory);
 
-  const sourceRoots = normalized.sourceRoots.length > 0 ? normalized.sourceRoots : [normalized.workspaceRoot];
+  // <lang><zh-CN>公开文档遵循 JDK 的 public/protected 可见性。Doclet 另外检查外层类型。</zh-CN><en>Published documentation uses the JDK public/protected view. The Doclet also checks enclosing types.</en></lang>
   const args = [
     "-quiet",
-    "-private",
+    "-protected",
     "-source",
     normalized.sourceVersion,
     "-encoding",
@@ -78,7 +78,7 @@ export function extractJavaDoc(request) {
     "-docletpath",
     helper.classesDirectory,
     "-sourcepath",
-    sourceRoots.join(path.delimiter),
+    normalized.sourceRoots.join(path.delimiter),
     "-hia-output",
     normalized.outputPath,
     "-hia-source-root",
@@ -111,51 +111,128 @@ export function createTemporaryHelperDirectory() {
   return mkdtempSync(path.join(os.tmpdir(), "hia-javadoc-helper-"));
 }
 
-function normalizeExtractionRequest(request) {
+/**
+ * @lang zh-CN 抽取与批量清理共用源码预检。只检查已经授权的工作区及实际选择的 Java 输入，不生成文件。
+ * @lang en Extraction and batch cleanup share this input preflight. It checks the authorized workspace and selected Java inputs without writing files.
+ * @param {object} request <lang><zh-CN>与 extractJavaDoc 相同的来源字段。</zh-CN><en>The same source fields used by extractJavaDoc.</en></lang>
+ * @returns {object} <lang><zh-CN>可传给 Doclet 的已校验根目录、文件、包及语言版本。</zh-CN><en>Verified roots, files, packages, and language version for the Doclet.</en></lang>
+ * @throws {TypeError} <lang><zh-CN>输入形态、目录边界或 Java 选项无效时抛出。</zh-CN><en>Thrown for invalid input shape, directory boundaries, or Java options.</en></lang>
+ */
+export function validateJavaDocSourceInputs(request) {
   if (!request || typeof request !== "object") {
     throw new TypeError("extractJavaDoc requires a request object.");
   }
 
-  const workspaceRoot = path.resolve(requireString(request.workspaceRoot, "workspaceRoot"));
-  const outputPath = path.resolve(requireString(request.outputPath, "outputPath"));
-  const sourceRoots = normalizePathList(request.sourceRoots ?? [], workspaceRoot);
-  const sourceFiles = normalizePathList(request.sourceFiles ?? [], workspaceRoot);
-  const packages = normalizeStringList(request.packages ?? []);
+  // <lang><zh-CN>对照输入根和工作区的真实路径，避免符号链接或 junction 让相对位置看似安全。</zh-CN><en>Compare physical input paths against the physical workspace so links and junctions cannot make an escaped path look safe.</en></lang>
+  const workspacePath = path.resolve(requireString(request.workspaceRoot, "workspaceRoot"));
+  const workspaceRoot = resolveSourcePath(workspacePath, "directory");
+  const requestedRoots = validatePathList(request.sourceRoots ?? [], workspacePath, workspaceRoot, "directory");
+  const sourceRoots = requestedRoots.length > 0 ? requestedRoots : [workspaceRoot];
+  const sourceFiles = validatePathList(request.sourceFiles ?? [], workspacePath, workspaceRoot, "file");
+  const packages = request.packages ?? [];
+  const sourceVersion = String(request.sourceVersion ?? "11");
 
+  if (!Array.isArray(packages) || packages.some((name) => typeof name !== "string" ||
+      !/^[\p{ID_Start}\p{Sc}\p{Pc}][\p{ID_Continue}\p{Sc}\p{Pc}]*(?:\.[\p{ID_Start}\p{Sc}\p{Pc}][\p{ID_Continue}\p{Sc}\p{Pc}]*)*$/u.test(name))) {
+    throw new TypeError("JAVADOC_PACKAGE_INVALID: expected qualified Java package names.");
+  }
+  if (!/^(?:1\.)?\d+$/.test(sourceVersion)) {
+    throw new TypeError("JAVADOC_SOURCE_VERSION_INVALID: expected a Java source version.");
+  }
+  if (sourceRoots.some((root) => root.includes(path.delimiter))) {
+    throw new TypeError("JAVADOC_SOURCE_INVALID: source root cannot contain the JDK path-list separator.");
+  }
   if (packages.length === 0 && sourceFiles.length === 0) {
     throw new TypeError("extractJavaDoc requires at least one package or source file.");
   }
 
+  // <lang><zh-CN>包模式会由 JDK 发现 .java 文件，预先检查实际选中的目录及文件链接。</zh-CN><en>JDK discovers Java files in package mode, so check the selected directories and file links before invoking it.</en></lang>
+  for (const root of sourceRoots) {
+    for (const packageName of packages) {
+      const candidate = path.join(root, ...packageName.split("."));
+      if (!lstatSync(candidate, { throwIfNoEntry: false })) {
+        continue;
+      }
+      const directory = validateSourcePath(candidate, workspaceRoot, "directory");
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (entry.name.endsWith(".java") && (entry.isFile() || entry.isSymbolicLink())) {
+          validateSourcePath(path.join(directory, entry.name), workspaceRoot, "file");
+        }
+      }
+    }
+  }
+  return { workspaceRoot, sourceRoots, sourceFiles, packages, sourceVersion };
+}
+
+/** @lang zh-CN 写入和 helper 位置独立于源码授权，由调用者显式提供。
+ * @lang en Output and helper locations are caller-controlled and separate from source authorization.
+ */
+function normalizeExtractionRequest(request) {
+  const sourceInputs = validateJavaDocSourceInputs(request);
   return {
-    workspaceRoot,
-    outputPath,
+    ...sourceInputs,
+    outputPath: path.resolve(requireString(request.outputPath, "outputPath")),
     helperBuildDirectory: request.helperBuildDirectory
       ? path.resolve(request.helperBuildDirectory)
-      : undefined,
-    sourceVersion: String(request.sourceVersion ?? "11"),
-    sourceRoots,
-    sourceFiles,
-    packages
+      : undefined
   };
 }
 
-function normalizePathList(values, workspaceRoot) {
+/** @lang zh-CN 检查并规范化一组 Java 源码输入。保留 caller 顺序以维持 JDK 查找顺序。
+ * @lang en Validates a Java source input list and preserves caller order for JDK lookup.
+ */
+function validatePathList(values, workspacePath, workspaceRoot, kind) {
   if (!Array.isArray(values)) {
-    throw new TypeError("Path options must be arrays.");
+    throw new TypeError("JAVADOC_SOURCE_INVALID: input paths must be arrays.");
   }
-
-  return values.map((value) => {
-    const text = requireString(value, "path option");
-    return path.isAbsolute(text) ? text : path.resolve(workspaceRoot, text);
-  });
+  return values.map((value) => validateSourcePath(
+    path.resolve(workspacePath, requireString(value, "path option")), workspaceRoot, kind, workspacePath
+  ));
 }
 
-function normalizeStringList(values) {
-  if (!Array.isArray(values)) {
-    throw new TypeError("String options must be arrays.");
+/** @lang zh-CN 词法直达和链接解析后的真实位置均须处于工作区。
+ * @lang en Both the supplied locator and its link-resolved target must stay inside the workspace.
+ */
+function validateSourcePath(candidate, workspaceRoot, kind, workspacePath = workspaceRoot) {
+  // <lang><zh-CN>允许用户通过已授权的工作区别名指定文件，最终仍以真实根为准。</zh-CN><en>Allow a locator through the authorized workspace alias and verify the final path against the physical root.</en></lang>
+  const outside = "JAVADOC_SOURCE_OUTSIDE_WORKSPACE: Java source must stay within the authorized workspace.";
+  if (!isInsideWorkspace(candidate, workspacePath) && !isInsideWorkspace(candidate, workspaceRoot)) {
+    throw new TypeError(outside);
   }
+  const resolved = resolveSourcePath(candidate, kind);
+  if (!isInsideWorkspace(resolved, workspaceRoot)) {
+    throw new TypeError(outside);
+  }
+  return resolved;
+}
 
-  return values.map((value) => requireString(value, "string option"));
+/** @lang zh-CN 拒绝跨盘及真正的父目录段，相邻目录的同名前缀不代表授权。
+ * @lang en Rejects drive changes and parent segments. A neighboring directory with a matching prefix carries no authorization.
+ */
+function isInsideWorkspace(candidate, workspaceRoot) {
+  const relative = path.relative(workspaceRoot, candidate);
+  return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+}
+
+/** @lang zh-CN 输入必须真实存在且匹配目录或 Java 源文件类型。错误不回显机器绝对路径。
+ * @lang en Inputs must exist and be directories or Java source files as requested. Errors omit machine-local paths.
+ */
+function resolveSourcePath(candidate, kind) {
+  let resolved;
+  let info;
+  try {
+    resolved = realpathSync(candidate);
+    info = statSync(resolved);
+  } catch {
+    throw new TypeError("JAVADOC_SOURCE_INVALID: source input must exist and be readable.");
+  }
+  const expectedType = kind === "directory"
+    ? info.isDirectory()
+    : info.isFile() && candidate.endsWith(".java") && resolved.endsWith(".java");
+  if (!expectedType) {
+    throw new TypeError("JAVADOC_SOURCE_INVALID: expected a source directory or .java file of the requested kind.");
+  }
+  return resolved;
 }
 
 function requireString(value, fieldName) {

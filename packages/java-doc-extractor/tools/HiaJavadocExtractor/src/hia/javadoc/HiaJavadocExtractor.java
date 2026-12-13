@@ -7,6 +7,7 @@ import com.sun.source.doctree.DocTree;
 import com.sun.source.doctree.ParamTree;
 import com.sun.source.doctree.ReturnTree;
 import com.sun.source.doctree.SeeTree;
+import com.sun.source.doctree.TextTree;
 import com.sun.source.doctree.ThrowsTree;
 import com.sun.source.doctree.UnknownBlockTagTree;
 import com.sun.source.doctree.VersionTree;
@@ -32,6 +33,7 @@ import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
@@ -96,6 +98,7 @@ public final class HiaJavadocExtractor implements Doclet {
     }
 
     try {
+      sourceRoot = sourceRoot.toRealPath();
       Artifact artifact = collectArtifact(environment);
       writeArtifact(artifact);
       return true;
@@ -117,7 +120,7 @@ public final class HiaJavadocExtractor implements Doclet {
   }
 
   private void collectElement(DocletEnvironment environment, DocTrees docTrees, Artifact artifact, Element element) {
-    if (!environment.isIncluded(element)) {
+    if (!environment.isIncluded(element) || !isApiVisible(element)) {
       return;
     }
 
@@ -129,6 +132,30 @@ public final class HiaJavadocExtractor implements Doclet {
     for (Element enclosedElement : element.getEnclosedElements()) {
       collectElement(environment, docTrees, artifact, enclosedElement);
     }
+  }
+
+  /**
+   * 公开或受保护成员只有在其外层类型均可公开时才可发布。
+   * Public and protected members can be published only through accessible enclosing types.
+   */
+  private boolean isApiVisible(Element element) {
+    // 顶层列表可能直接交付显式指定的类型，因此也检查整个外层链。
+    // The top-level list can contain an explicit type, so check the complete enclosing chain.
+    for (Element owner = element; owner != null; owner = owner.getEnclosingElement()) {
+      ElementKind kind = owner.getKind();
+      if (kind == ElementKind.PACKAGE || kind == ElementKind.MODULE) {
+        return true;
+      }
+      // Record component 的可见性由 record 自身决定。A record component inherits its record's visibility.
+      if ("RECORD_COMPONENT".equals(kind.name())) {
+        continue;
+      }
+      Set<Modifier> modifiers = owner.getModifiers();
+      if (!modifiers.contains(Modifier.PUBLIC) && !modifiers.contains(Modifier.PROTECTED)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private boolean isSupportedElement(Element element) {
@@ -155,8 +182,9 @@ public final class HiaJavadocExtractor implements Doclet {
     symbol.name = element.getSimpleName().toString();
     symbol.qualifiedName = qualifiedName(element);
     symbol.signature = signature(element);
-    symbol.comment = readComment(docTrees, element);
+    // 公共工件收录注释前核对真实源文件。Check the physical source before collecting comments for publication.
     symbol.source = readSource(docTrees, element);
+    symbol.comment = readComment(docTrees, element);
     return symbol;
   }
 
@@ -290,9 +318,12 @@ public final class HiaJavadocExtractor implements Doclet {
     return kind.toLowerCase(Locale.ROOT).replace("_", "");
   }
 
+  /**
+   * 只保留 Doclet 能定位的注释范围。无注释或无行号时仍可保留源文件身份。
+   * Retains only comment ranges that the Doclet can locate. File identity can survive without a comment or line number.
+   */
   private Source readSource(DocTrees docTrees, Element element) {
     TreePath path = docTrees.getPath(element);
-    DocCommentTree commentTree = docTrees.getDocCommentTree(element);
     if (path == null) {
       return null;
     }
@@ -301,7 +332,9 @@ public final class HiaJavadocExtractor implements Doclet {
     Source source = new Source();
     source.path = relativize(unit.getSourceFile().toUri());
 
-    if (commentTree != null) {
+    DocCommentTree commentTree = docTrees.getDocCommentTree(element);
+    if (commentTree != null && unit.getLineMap() != null) {
+      // 使用 JDK 注释偏移和行映射。Reuse JDK comment offsets and its line map.
       DocSourcePositions positions = docTrees.getSourcePositions();
       long start = positions.getStartPosition(unit, commentTree, commentTree);
       long end = positions.getEndPosition(unit, commentTree, commentTree);
@@ -316,13 +349,24 @@ public final class HiaJavadocExtractor implements Doclet {
     return source;
   }
 
+  /**
+   * 以实际文件系统路径执行第二次边界检查，避免 JDK 发现的文件绕过宿主预检。
+   * Validates the physical path again so files discovered by the JDK cannot bypass the host preflight.
+   */
   private String relativize(java.net.URI rawUri) {
-    Path path = Paths.get(rawUri).toAbsolutePath().normalize();
-    try {
-      return normalizeSlashes(sourceRoot.relativize(path).toString());
-    } catch (IllegalArgumentException error) {
-      return normalizeSlashes(path.getFileName().toString());
+    if (!"file".equals(rawUri.getScheme())) {
+      throw new IllegalStateException("JAVADOC_SOURCE_INVALID: expected a local Java source file.");
     }
+    Path file;
+    try {
+      file = Paths.get(rawUri).toRealPath();
+    } catch (IOException | IllegalArgumentException error) {
+      throw new IllegalStateException("JAVADOC_SOURCE_INVALID: Java source could not be resolved.");
+    }
+    if (!file.startsWith(sourceRoot) || file.equals(sourceRoot) || !Files.isRegularFile(file)) {
+      throw new IllegalStateException("JAVADOC_SOURCE_OUTSIDE_WORKSPACE: Java source must stay within the authorized workspace.");
+    }
+    return normalizeSlashes(sourceRoot.relativize(file).toString());
   }
 
   private void writeArtifact(Artifact artifact) throws IOException {
@@ -333,10 +377,19 @@ public final class HiaJavadocExtractor implements Doclet {
     Files.write(outputPath, artifact.toJson().getBytes(StandardCharsets.UTF_8));
   }
 
+  /**
+   * 保留纯文本的原始 Unicode，其他节点沿用已有的 Javadoc 文本投影。
+   * Preserves original Unicode in plain text and uses the existing projection for other Javadoc nodes.
+   */
   private String treesToText(List<? extends DocTree> trees) {
     List<String> values = new ArrayList<>();
     for (DocTree tree : trees) {
-      values.add(tree.toString());
+      // JDK 的 pretty printer 会将非 ASCII 字符写为转义。The JDK pretty printer escapes non-ASCII text.
+      if (tree.getKind() == DocTree.Kind.TEXT && tree instanceof TextTree) {
+        values.add(((TextTree) tree).getBody());
+      } else {
+        values.add(tree.toString());
+      }
     }
     return join(values, "").trim();
   }
@@ -547,13 +600,21 @@ public final class HiaJavadocExtractor implements Doclet {
     long endLine;
     long endColumn;
 
+    /**
+     * 仅在 JDK 提供完整的正向一基范围时输出坐标。
+     * Emits coordinates only for a complete, ordered, one-based JDK range.
+     */
     String toJson() {
       StringBuilder builder = new StringBuilder();
       builder.append("{");
-      builder.append("\"path\":").append(jsonString(path)).append(",");
-      builder.append("\"range\":{\"start\":{\"line\":").append(startLine).append(",\"column\":").append(startColumn)
-          .append("},\"end\":{\"line\":").append(endLine).append(",\"column\":").append(endColumn).append("}},");
-      builder.append("\"rangeSource\":\"javadoc-doclet-tree\"");
+      builder.append("\"path\":").append(jsonString(path));
+      // 默认零值仅表示缺失。Default zeros represent missing evidence.
+      if (startLine > 0 && startColumn > 0 && endLine > 0 && endColumn > 0
+          && (startLine < endLine || (startLine == endLine && startColumn <= endColumn))) {
+        builder.append(",\"range\":{\"start\":{\"line\":").append(startLine).append(",\"column\":").append(startColumn)
+            .append("},\"end\":{\"line\":").append(endLine).append(",\"column\":").append(endColumn).append("}},");
+        builder.append("\"rangeSource\":\"javadoc-doclet-tree\"");
+      }
       builder.append("}");
       return builder.toString();
     }
