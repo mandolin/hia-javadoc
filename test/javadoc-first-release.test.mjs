@@ -20,12 +20,15 @@ test("default, invalid-ref and wrong-wave staging attempts are denied", () => {
   const env = {
     GITHUB_REPOSITORY: plan.repository, GITHUB_REF: "refs/heads/main", GITHUB_EVENT_NAME: "workflow_dispatch",
     GITHUB_WORKFLOW_REF: plan.repository + "/.github/workflows/npm-trusted-publish.yml@refs/heads/main",
-    JAVADOC_WAVE: "2", JAVADOC_CONFIRMATION: "stage JavaDoc wave 2"
+    JAVADOC_WAVE: "2", JAVADOC_PACKAGE: "@hia-doc/javadoc-adapter", JAVADOC_CONFIRMATION: "stage @hia-doc/javadoc-adapter"
   };
   assert.throws(() => selectApprovedJavaDocWave(plan, env), /approval/);
   const approved = { ...plan, stageApproved: true };
   assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, GITHUB_EVENT_NAME: "push" }));
   assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, GITHUB_REF: "refs/heads/release/wp174-java-first" }));
-  assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, JAVADOC_CONFIRMATION: "stage JavaDoc wave 1" }));
-  assert.deepEqual(selectApprovedJavaDocWave(approved, env), { selected: plan.waves[1], previous: plan.waves[0] });
+  assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, JAVADOC_CONFIRMATION: "stage @hia-doc/javadoc-spec" }));
+  assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, JAVADOC_PACKAGE: "@hia-doc/javadoc-spec" }));
+  assert.deepEqual(selectApprovedJavaDocWave(approved, env), {
+    selected: "@hia-doc/javadoc-adapter", previous: plan.waves[0]
+  });
 });

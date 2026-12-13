@@ -67,9 +67,12 @@ export function selectApprovedJavaDocWave(plan, env) {
   assert.equal(env.GITHUB_EVENT_NAME, "workflow_dispatch");
   assert.equal(plan.stageApproved, true, "Staging approval is closed.");
   assert.match(env.JAVADOC_WAVE ?? "", /^[1-4]$/u);
-  assert.equal(env.JAVADOC_CONFIRMATION, "stage JavaDoc wave " + env.JAVADOC_WAVE);
   const position = Number(env.JAVADOC_WAVE) - 1;
-  return { selected: plan.waves[position], previous: plan.waves.slice(0, position).flat() };
+  // <lang><zh-CN>每次调用只处理一个包，超时后可先核对该包，其同波次同伴仍可单独继续。</zh-CN><en>One package per invocation allows a timed-out target to be reconciled while siblings can proceed independently.</en></lang>
+  const selected = plan.waves[position].find(name => name === env.JAVADOC_PACKAGE);
+  assert(selected, "The target must be a package in the requested wave.");
+  assert.equal(env.JAVADOC_CONFIRMATION, "stage " + selected);
+  return { selected, previous: plan.waves.slice(0, position).flat() };
 }
 
 /**
@@ -125,13 +128,10 @@ async function stageApprovedWave(plan, out, npm, selection) {
     const result = await lookup(candidate.name);
     assert.equal(result.packument?.versions[candidate.version]?.dist?.integrity, candidate.integrity, "Registry bytes do not match the prerequisite: " + candidate.name);
   }
-  for (const name of selection.selected) {
-    const result = await lookup(name);
-    assert.equal(result.status, 404, "A first-release package name is no longer empty: " + name);
-  }
-  for (const item of plan.archives.filter(candidate => selection.selected.includes(candidate.name))) {
-    execFileSync(process.execPath, [npm, "stage", "publish", path.join(out, item.filename), "--access", "public", "--provenance", "--tag", "latest", "--registry", registry], { stdio: "inherit", timeout: 120000 });
-  }
+  const item = plan.archives.find(candidate => candidate.name === selection.selected);
+  const result = await lookup(item.name);
+  assert.equal(result.status, 404, "A first-release package name is no longer empty: " + item.name);
+  execFileSync(process.execPath, [npm, "stage", "publish", path.join(out, item.filename), "--access", "public", "--provenance", "--tag", "latest", "--registry", registry], { stdio: "inherit", timeout: 120000 });
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

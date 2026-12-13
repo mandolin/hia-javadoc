@@ -19,8 +19,12 @@ on:
         description: Exact approved dependency wave (1 to 4)
         type: string
         required: false
+      package_name:
+        description: Exact package name within the approved wave
+        type: string
+        required: false
       confirmation:
-        description: Exact phrase from the separately approved plan
+        description: Enter stage followed by the exact package name
         type: string
         required: false
 
@@ -89,9 +93,10 @@ jobs:
           registry-url: https://registry.npmjs.org/
       - name: Test first-publication controls
         run: node --test test/javadoc-first-release.test.mjs
-      - name: Stage only the separately approved wave
+      - name: Stage the one separately approved package
         env:
           JAVADOC_WAVE: ${{ inputs.wave }}
+          JAVADOC_PACKAGE: ${{ inputs.package_name }}
           JAVADOC_CONFIRMATION: ${{ inputs.confirmation }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_JAVADOC_FIRST_STAGE_TOKEN }}
         run: |
