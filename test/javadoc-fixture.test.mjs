@@ -447,3 +447,153 @@ test("rejects out-of-workspace Java input before creating or cleaning artifacts"
     await rm(tempRoot, { force: true, recursive: true });
   }
 });
+
+/**
+ * @lang zh-CN 真实 JDK 文档树的精确引用、菱形去重及多供体诊断。
+ * @lang en Exercises exact references, diamond inheritance, and multiple-donor diagnostics through real JDK doc trees.
+ */
+test("resolves native links and inherits only a unique published summary", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "hia-javadoc-semantics-"));
+  try {
+    const sourceRoot = path.join(tempRoot, "src");
+    const packageRoot = path.join(sourceRoot, "semantics");
+    const dependencyRoot = path.join(sourceRoot, "dependency");
+    await mkdir(packageRoot, { recursive: true });
+    await mkdir(dependencyRoot, { recursive: true });
+    const samples = {
+      "Base.java": `package semantics;
+        /** Base type. */
+        public class Base extends dependency.Unlisted {
+          /** Returns the input 原文保留 😀. Private to the donor body.
+           * @param input donor parameter
+           */
+          public String read(String input) { return input; }
+          /** Local base choice. */ public String choose() { return ""; }
+          /** Base doc. @return base return */ public int implicit() { return 1; }
+        }`,
+      "Middle.java": `package semantics;
+        /** Intermediate. */ public class Middle extends Base {
+          /** {@inheritDoc} */ @Override public String read(String input) { return input; }
+        }`,
+      "Shared.java": `package semantics;
+        /** Shared contract. */ public interface Shared {
+          /** Number as text. */ String read(int input);
+          /** Independent interface choice. */ String choose();
+        }`,
+      "Generic.java": `package semantics;
+        /** Generic contract. */ public interface Generic<T> {
+          /** Returns the generic value. */ T convert(T input);
+        }`,
+      "Malformed.java": "package semantics; /** Broken reference {@link #read(} ends here. */ public class Malformed {}",
+      "Left.java": "package semantics; /** Left side. */ public interface Left extends Shared {}",
+      "Right.java": "package semantics; /** Right side. */ public interface Right extends Shared {}",
+      "Reader.java": `package semantics;
+        /**
+         * See {@link #read(String) 文本重载}, {@linkplain #read(int) 数字重载}, {@link #read},
+         * {@link Reader#read}, {@link #backA}, {@link #missing()}, {@link #hidden()}, {@link String},
+         * and {@link dependency.Unlisted}.
+         * @see Reader#read(int) 数字示例
+         * @see <a href="https://example.test">External guide</a>
+         */
+        public class Reader extends Middle implements Right, Left, Generic<String> {
+          /** Prefix 前缀 {@inheritDoc} Suffix 后缀.
+           * @param input local parameter
+           */
+          @Override public String read(String input) { return input; }
+          /** {@inheritDoc} */ @Override public String read(int input) { return ""; }
+          /** {@inheritDoc} */ @Override public String choose() { return ""; }
+          /** {@inheritDoc} */ @Override public String convert(String input) { return input; }
+          /** Before {@inheritDoc} after. */ public void notAnOverride() {}
+          /** {@inheritDoc} */ @Override public void outsideScope() {}
+          @Override public int implicit() { return 2; }
+          /** Local only.
+           * @return {@inheritDoc}
+           */
+          public int tagOnly() { return 3; }
+          /** Calls {@link #backB()}. */ public void backA() {}
+          /** Calls {@link #backA()}. */ public void backB() {}
+          private void hidden() {}
+        }`
+    };
+    for (const [name, source] of Object.entries(samples)) {
+      await writeFile(path.join(packageRoot, name), source);
+    }
+    await writeFile(path.join(dependencyRoot, "Unlisted.java"), `package dependency;
+      /** Outside the documentation scope. */ public class Unlisted {
+        /** NO_COPY_CANARY. */ public void outsideScope() {}
+      }`);
+
+    const artifact = extractJavaDoc({
+      workspaceRoot: tempRoot, sourceRoots: ["src"], packages: ["semantics"],
+      outputPath: path.join(tempRoot, "semantics.javadoc.json")
+    });
+    const reader = artifact.symbols.find(({ qualifiedName }) => qualifiedName === "semantics.Reader");
+    const methods = artifact.symbols.filter(({ qualifiedName }) => qualifiedName.startsWith("semantics.Reader#"));
+    const getMethod = (signature) => methods.find((symbol) => symbol.signature === signature);
+    const string = getMethod("read(java.lang.String)");
+    const numeric = getMethod("read(int)");
+    assert.equal(string.comment.summary, "Prefix 前缀 Returns the input 原文保留 😀. Suffix 后缀.");
+    assert.equal(string.comment.summaryInheritedFrom, "java:semantics.Middle#read:read(java.lang.String)");
+    assert.equal(string.comment.tags[0].text, "local parameter");
+    assert.equal(numeric.comment.summary, "Number as text.");
+    assert.equal(numeric.comment.summaryInheritedFrom, "java:semantics.Shared#read:read(int)");
+    assert.equal(getMethod("convert(java.lang.String)").comment.summaryInheritedFrom, "java:semantics.Generic#convert:convert(T)");
+    assert.match(reader.comment.summary, /文本重载/);
+    assert.equal(reader.comment.tags.find(({ name }) => name === "see").text, "Reader#read(int) 数字示例");
+    assert.match(getMethod("choose()").comment.summary, /\{@inheritDoc\}/);
+    assert.match(getMethod("notAnOverride()").comment.summary, /Before \{@inheritDoc\} after/);
+    assert.equal(getMethod("implicit()").comment, null);
+    assert.equal(getMethod("tagOnly()").comment.tags[0].text, "{@inheritDoc}");
+    assert.ok(reader.comment.references.some(({ tag, targetSymbolId }) => tag === "link" && targetSymbolId === string.id));
+    assert.ok(reader.comment.references.some(({ tag, targetSymbolId }) => tag === "linkplain" && targetSymbolId === numeric.id));
+    assert.ok(reader.comment.references.some(({ tag, targetSymbolId }) => tag === "see" && targetSymbolId === numeric.id));
+    assert.ok(reader.comment.references.some(({ targetSymbolId }) => targetSymbolId === getMethod("backA()").id));
+    assert.deepEqual(getMethod("backA()").comment.references.map(({ targetSymbolId }) => targetSymbolId), [getMethod("backB()").id]);
+    assert.deepEqual(getMethod("backB()").comment.references.map(({ targetSymbolId }) => targetSymbolId), [getMethod("backA()").id]);
+    for (const code of [
+      "JAVADOC_REFERENCE_AMBIGUOUS", "JAVADOC_REFERENCE_UNRESOLVED", "JAVADOC_REFERENCE_OUTSIDE_PUBLIC_ARTIFACT",
+      "JAVADOC_INHERIT_AMBIGUOUS", "JAVADOC_INHERIT_UNRESOLVED", "JAVADOC_INHERIT_DONOR_OUTSIDE_PUBLIC_ARTIFACT",
+      "JAVADOC_INHERIT_UNSUPPORTED_CONTEXT"
+    ]) {
+      assert.ok(artifact.diagnostics.some((diagnostic) => diagnostic.code === code), code);
+    }
+    const ambiguousLinks = artifact.diagnostics.filter(({ code }) => code === "JAVADOC_REFERENCE_AMBIGUOUS");
+    assert.equal(ambiguousLinks.length, 2);
+    assert.ok(ambiguousLinks.every(({ data }) => data.line > 0 && data.column > 0));
+    const malformedIndex = artifact.symbols.findIndex(({ qualifiedName }) => qualifiedName === "semantics.Malformed");
+    assert.ok(artifact.diagnostics.some(({ code, targetPath }) =>
+      code === "JAVADOC_REFERENCE_UNRESOLVED" && targetPath === "symbols." + malformedIndex));
+    assert.doesNotMatch(JSON.stringify(artifact), /NO_COPY_CANARY/);
+    assert.ok(artifact.diagnostics.every(({ message }) => !message.includes("hidden")));
+    const hia = javadocExtractionToHiaDocument(artifact);
+    assert.equal(hia.symbols.find(({ id }) => id === string.id).metadata.javadoc.summaryInheritedFrom, string.comment.summaryInheritedFrom);
+    assert.deepEqual(hia.symbols.find(({ id }) => id === reader.id).metadata.javadoc.references, reader.comment.references);
+    assert.deepEqual(hia.diagnostics, artifact.diagnostics);
+  } finally {
+    await rm(tempRoot, { force: true, recursive: true });
+  }
+});
+
+/**
+ * @lang zh-CN JDK 的循环类型错误终止抽取，合法的互引在上一测试保持独立事实。
+ * @lang en A JDK cyclic-type error stops extraction, while legal mutual references remain independent in the preceding test.
+ */
+test("rejects cyclic Java inheritance without writing a new extraction artifact", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "hia-javadoc-cycle-"));
+  try {
+    await writeFile(path.join(tempRoot, "Cycle.java"), `public class Cycle extends Other {
+        /** {@inheritDoc} */ public void run() {}
+      }
+      class Other extends Cycle {}`);
+    const outputPath = path.join(tempRoot, "cycle.javadoc.json");
+    assert.throws(() => extractJavaDoc({
+      workspaceRoot: tempRoot, sourceFiles: ["Cycle.java"], outputPath
+    }), (error) =>
+      /javadoc failed with exit code/.test(error.message) &&
+      /cyclic inheritance|循环继承|循環継承|循環繼承|Cycle/.test(error.message) &&
+      !error.message.includes("\uFFFD"));
+    await assert.rejects(stat(outputPath), { code: "ENOENT" });
+  } finally {
+    await rm(tempRoot, { force: true, recursive: true });
+  }
+});

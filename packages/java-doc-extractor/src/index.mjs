@@ -67,6 +67,10 @@ export function extractJavaDoc(request) {
 
   // <lang><zh-CN>公开文档遵循 JDK 的 public/protected 可见性。Doclet 另外检查外层类型。</zh-CN><en>Published documentation uses the JDK public/protected view. The Doclet also checks enclosing types.</en></lang>
   const args = [
+    // <lang><zh-CN>标准流与旧 JDK 默认字符集都对齐子进程的 UTF-8 解码，保留 Windows 本地语言诊断。</zh-CN><en>Align standard streams and the older JDK default charset with UTF-8 decoding for localized Windows diagnostics.</en></lang>
+    "-J-Dfile.encoding=UTF-8",
+    "-J-Dstdout.encoding=UTF-8",
+    "-J-Dstderr.encoding=UTF-8",
     "-quiet",
     "-protected",
     "-source",

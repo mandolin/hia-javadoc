@@ -58,7 +58,9 @@ export function javadocExtractionToHiaDocument(artifact, options = {}) {
 
   const defaultLocale = canonicalizeLocale(options.defaultLocale ?? "en");
   const sourcePresentation = normalizeSourcePresentationOptions(options.sourcePresentation);
-  const symbols = artifact.symbols.map((symbol) => toHiaSymbol(symbol, defaultLocale, sourcePresentation));
+  // <lang><zh-CN>声明关系只使用当前文档已经携带的原生符号身份。</zh-CN><en>Declaration relations use only native symbol identities already carried by the current document.</en></lang>
+  const symbolIds = new Set(artifact.symbols.map(({ id }) => id));
+  const symbols = artifact.symbols.map((symbol) => toHiaSymbol(symbol, defaultLocale, sourcePresentation, symbolIds));
 
   return {
     schemaVersion: HIA_DOCUMENT_SCHEMA_VERSION,
@@ -107,11 +109,12 @@ function validateExtractionArtifact(artifact) {
  * @param {object} symbol <lang><zh-CN>JavaDoc extraction symbol。</zh-CN><en>JavaDoc extraction symbol.</en></lang>
  * @param {string} defaultLocale <lang><zh-CN>canonical content locale。</zh-CN><en>Canonical content locale.</en></lang>
  * @param {object} sourcePresentationPolicy <lang><zh-CN>已校验的源码呈现策略。</zh-CN><en>Validated source presentation policy.</en></lang>
+ * @param {Set<string>} symbolIds <lang><zh-CN>当前产物公开符号的身份集合。</zh-CN><en>Identity set of public symbols in the current artifact.</en></lang>
  * @returns {object} <lang><zh-CN>HIA symbol。</zh-CN><en>HIA symbol.</en></lang>
  * @lang zh-CN source profile 是 additive metadata，不改变既有 Java symbol identity。
  * @lang en The source profile is additive metadata and never changes the existing Java symbol identity.
  */
-function toHiaSymbol(symbol, defaultLocale, sourcePresentationPolicy) {
+function toHiaSymbol(symbol, defaultLocale, sourcePresentationPolicy, symbolIds) {
   const text = symbol.comment?.summary || symbol.comment?.body || "";
   const name = nonEmpty(symbol.name) ?? nonEmpty(symbol.qualifiedName) ?? symbol.id;
   const title = nonEmpty(symbol.qualifiedName) ?? name;
@@ -145,11 +148,42 @@ function toHiaSymbol(symbol, defaultLocale, sourcePresentationPolicy) {
       node.metadata.sourceFile.link = sourcePresentation.link;
     }
   }
+  const javadoc = buildDocumentationSemantics(symbol, symbolIds);
+  if (javadoc) {
+    node.metadata.javadoc = javadoc;
+  }
   if (text) {
     node.summary = text;
   }
 
   return node;
+}
+
+/**
+ * @lang zh-CN 在现有扩展元数据中保留可证的原生引用和摘要供体。旧工件或跨工件引用不产生推定关系。
+ * @lang en Carries verified native references and a summary donor in existing extension metadata. Legacy artifacts and cross-artifact claims create no inferred relations.
+ * @param {object} symbol <lang><zh-CN>带可选原生文档证据的符号。</zh-CN><en>Symbol with optional native documentation evidence.</en></lang>
+ * @param {Set<string>} symbolIds <lang><zh-CN>当前输出所包含的符号。</zh-CN><en>Symbols present in the current output.</en></lang>
+ * @returns {object|undefined} <lang><zh-CN>有证据时的 JavaDoc 元数据。</zh-CN><en>JavaDoc metadata when evidence exists.</en></lang>
+ */
+function buildDocumentationSemantics(symbol, symbolIds) {
+  const comment = symbol.comment;
+  const references = Array.isArray(comment?.references) ? comment.references : [];
+  const projected = [];
+  for (const reference of references) {
+    if (["link", "linkplain", "see"].includes(reference?.tag) && symbolIds.has(reference.targetSymbolId)) {
+      projected.push({ tag: reference.tag, targetSymbolId: reference.targetSymbolId });
+    }
+  }
+  const donor = comment?.summaryInheritedFrom;
+  const inherits = Boolean(donor && donor !== symbol.id && symbolIds.has(donor));
+  if (!inherits && projected.length === 0) {
+    return undefined;
+  }
+  return {
+    ...(projected.length ? { references: projected } : {}),
+    ...(inherits ? { summaryInheritedFrom: donor } : {})
+  };
 }
 
 function nonEmpty(value) {
