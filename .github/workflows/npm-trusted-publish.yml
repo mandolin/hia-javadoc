@@ -1,0 +1,99 @@
+name: JavaDoc npm first publication
+
+on:
+  push:
+    branches: [release/wp174-java-first]
+    paths:
+      - ".github/workflows/npm-trusted-publish.yml"
+      - "release/javadoc-first-publication.json"
+      - "scripts/javadoc-first-release.mjs"
+      - "test/javadoc-first-release.test.mjs"
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        required: true
+        default: audit
+        options: [audit, bootstrap-stage]
+      wave:
+        description: Exact approved dependency wave (1 to 4)
+        type: string
+        required: false
+      confirmation:
+        description: Exact phrase from the separately approved plan
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: javadoc-first-publication
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    # 中文：候选分支自动生成只读预检。 English: Candidate branch pushes run read-only preflight.
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/release/wp174-java-first') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'audit')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bf9629e24428152f1ee0c95e01dbd14f15770b7c
+          path: sealed-source
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: mandolin/HIA-Documentation
+          ref: 313d21587073fcf97e18ccff958f8f3a90c1ad31
+          path: release-control
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.1
+      - name: Verify first-publication controls
+        run: node --test test/javadoc-first-release.test.mjs
+      - name: Bind the tested archives and inspect registry and OIDC states
+        run: |
+          npm install --global npm@11.18.0 --registry https://registry.npmjs.org/
+          node scripts/javadoc-first-release.mjs audit release/javadoc-first-publication.json sealed-source sealed-archives "$(realpath "$(command -v npm)")" release-control
+      - uses: actions/upload-artifact@v4
+        with:
+          name: javadoc-first-release-archives
+          path: sealed-archives/
+          if-no-files-found: error
+          retention-days: 30
+
+  bootstrap-stage:
+    # 中文：暂存只能由默认分支显式调度，并由版本化清单封闭审批。 English: Only explicit main dispatch with a separately opened release plan can stage.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.operation == 'bootstrap-stage'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: bf9629e24428152f1ee0c95e01dbd14f15770b7c
+          path: sealed-source
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.1
+          registry-url: https://registry.npmjs.org/
+      - name: Test first-publication controls
+        run: node --test test/javadoc-first-release.test.mjs
+      - name: Stage only the separately approved wave
+        env:
+          JAVADOC_WAVE: ${{ inputs.wave }}
+          JAVADOC_CONFIRMATION: ${{ inputs.confirmation }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_JAVADOC_FIRST_STAGE_TOKEN }}
+        run: |
+          npm install --global npm@11.18.0 --registry https://registry.npmjs.org/
+          node scripts/javadoc-first-release.mjs stage release/javadoc-first-publication.json sealed-source sealed-archives "$(realpath "$(command -v npm)")"

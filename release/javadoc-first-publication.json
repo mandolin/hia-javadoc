@@ -1,0 +1,94 @@
+{
+  "repository": "mandolin/hia-javadoc",
+  "sourceCommit": "bf9629e24428152f1ee0c95e01dbd14f15770b7c",
+  "stageApproved": false,
+  "publicPortal": [
+    {
+      "name": "@hia-doc/theme-default",
+      "version": "1.1.0",
+      "integrity": "sha512-+L4ZsWO6JVW+17WS5A1T66PROHvAfWU06eiOyuckUlT44ppPRRGtsUVyTyAkSR1AoreWNgCQjM/YsWL24/AuTQ=="
+    },
+    {
+      "name": "@hia-doc/renderer-html",
+      "version": "1.1.0",
+      "integrity": "sha512-EMLBaMrmZIYaT2xGgR6QNloBn4/9YEq0hzCH8uqyzNfYSWxXvHzniL3mTSDFCfwvKqKbabFyu+h78tedUPUzEw=="
+    },
+    {
+      "name": "@hia-doc/cli",
+      "version": "1.1.0",
+      "integrity": "sha512-sVQKU50U9VuDllUFc1pYIDZoYGQPAXzZ4GkqucMboM0fKf4OmcOO2z8iQFn60jenrmycBrG/w/S3X50Wg7bw9Q=="
+    }
+  ],
+  "waves": [
+    [
+      "@hia-doc/javadoc-spec"
+    ],
+    [
+      "@hia-doc/java-doc-extractor",
+      "@hia-doc/javadoc-adapter"
+    ],
+    [
+      "@hia-doc/javadoc-runner"
+    ],
+    [
+      "@hia-doc/javadoc-producer"
+    ]
+  ],
+  "archives": [
+    {
+      "name": "@hia-doc/javadoc-spec",
+      "version": "0.1.0",
+      "filename": "hia-doc-javadoc-spec-0.1.0.tgz",
+      "size": 2004,
+      "sha256": "a728b9948a2a8a32fc38ad2dc1d06ec05a05c3d2704d9b416448542fcb73c0af",
+      "integrity": "sha512-X9iBT0vAGtCNisbecXXNTrJPkrQyDJ95Y8+R1IxR4PvlhJd7IQmpcU2mH36HlPct9xjwsPWT49sWVivXquLYGA==",
+      "dependencies": null
+    },
+    {
+      "name": "@hia-doc/java-doc-extractor",
+      "version": "0.1.0",
+      "filename": "hia-doc-java-doc-extractor-0.1.0.tgz",
+      "size": 19447,
+      "sha256": "105708243bdff5c618d29cee70ad6ec70dc98666ced84daf6ef81264979f70e7",
+      "integrity": "sha512-I/StdHfGTSuQiQ0lMpmiCHqG1bh9GXLABJ3OdJGM/AH/pzwCa2VFzsZTIh4iny7dm7jbedNkvdw2/whK8nFrGw==",
+      "dependencies": {
+        "@hia-doc/javadoc-spec": "0.1.0"
+      }
+    },
+    {
+      "name": "@hia-doc/javadoc-adapter",
+      "version": "0.1.1",
+      "filename": "hia-doc-javadoc-adapter-0.1.1.tgz",
+      "size": 12837,
+      "sha256": "203d7f1eacfe1ff323b26b95c238afba462431cd191fcfe93612ad7073f141df",
+      "integrity": "sha512-NbhHBwX5ig1ZJ2VyFq0NQu9vN5011CcHE9QMrUhZ8D3eWkO02w56rMKnj55xvGQcvlSUv8cJGjZ8RhW+ygY8fw==",
+      "dependencies": {
+        "@hia-doc/javadoc-spec": "0.1.0"
+      }
+    },
+    {
+      "name": "@hia-doc/javadoc-runner",
+      "version": "0.1.1",
+      "filename": "hia-doc-javadoc-runner-0.1.1.tgz",
+      "size": 5322,
+      "sha256": "b0957d6bed76f0c0f3e46b71486c8c5210a562d1ee96390f3b26a6edf030de54",
+      "integrity": "sha512-PBOwL6y1Xtq+abimlfSePX0pJaD7BB4aa1+fY23qmP4+1ACfPO0DuxelO6fKi3BAD528yWnCgPmhtdF5x/Urcg==",
+      "dependencies": {
+        "@hia-doc/java-doc-extractor": "0.1.0",
+        "@hia-doc/javadoc-adapter": "0.1.1",
+        "@hia-doc/javadoc-spec": "0.1.0"
+      }
+    },
+    {
+      "name": "@hia-doc/javadoc-producer",
+      "version": "0.1.1",
+      "filename": "hia-doc-javadoc-producer-0.1.1.tgz",
+      "size": 1773,
+      "sha256": "7b385dbde10408b2fcc85ac5911379ff1c469a73f191e6f1d37e45e00defdbce",
+      "integrity": "sha512-PaN5yJ4qOBVOeQvq95pVVo6zcl1fsRWYsTBRRfBHr2n6g++2cN7BD8zDUeYG1yP79n4Xr5GLXYFax8J4hDNSAA==",
+      "dependencies": {
+        "@hia-doc/javadoc-runner": "0.1.1"
+      }
+    }
+  ]
+}
