@@ -33,3 +33,18 @@ document's standard diagnostic list.
 
 中文说明：`symbol.metadata.javadoc` 保留可验证的引用目标和直接摘要供体。
 目标定位使用同一文档内的符号 ID。
+
+## Reading JavaDoc in a project Portal
+
+Recent extractions include optional declaration-reading facts in
+`symbol.metadata.javadoc.reading`. The adapter also sets the standard
+`parentId` and `signature` when the producer supplies both respective facts.
+Named modules display their qualified Java names, while the native symbol ID
+remains compatible with earlier extractions. Parent and reference targets are
+limited to the symbols in the same artifact. Earlier extractions remain
+readable. Rebuild them to add compiler-proven ownership and full declarations.
+
+中文。新的 JavaDoc 工件在 `symbol.metadata.javadoc.reading` 中提供可选的声明阅读事实。
+有证据时，适配器同时填充标准 `parentId` 与 `signature`。命名模块展示完整 Java 名，
+继续使用已有原生符号 ID。上级与引用仅在同一工件内挂接。旧工件可继续读取，
+重新抽取即可补充编译器核验的归属与完整声明。

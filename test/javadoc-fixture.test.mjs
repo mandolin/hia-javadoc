@@ -597,3 +597,50 @@ test("rejects cyclic Java inheritance without writing a new extraction artifact"
     await rm(tempRoot, { force: true, recursive: true });
   }
 });
+
+/**
+ * @lang zh-CN 命名模块全名和编译器所有权作为兼容阅读字段输出，旧标识及源码注释位置可逐项预期。
+ * @lang en Compiler ownership and qualified module names are compatible reading fields with predictable legacy IDs and comment locations.
+ */
+test("projects named Java ownership and declarations without rewriting legacy IDs", async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), "hia-javadoc-reading-"));
+  try {
+    const javaRoot = path.join(tempRoot, "demo", "api");
+    await mkdir(javaRoot, { recursive: true });
+    await writeFile(path.join(tempRoot, "module-info.java"), "module demo.catalog { exports demo.api; }");
+    await writeFile(path.join(javaRoot, "Reader.java"), `package demo.api;
+      /** Reader contract. */ public interface Reader<T> {
+        /** Reads one entry. */ T read(int index);
+      }`);
+    await writeFile(path.join(javaRoot, "ListReader.java"), `package demo.api;
+      /** Reader implementation. */ public class ListReader<T> implements Reader<T> {
+        /** {@inheritDoc} */
+        public T read(int index) { return null; }
+      }`);
+    const raw = extractJavaDoc({
+      workspaceRoot: tempRoot,
+      sourceFiles: ["module-info.java", "demo/api/Reader.java", "demo/api/ListReader.java"],
+      outputPath: path.join(tempRoot, "fixture.javadoc.json")
+    });
+    const doc = javadocExtractionToHiaDocument(raw);
+    const byId = new Map(doc.symbols.map((entry) => [entry.id, entry]));
+    const module = byId.get("java:catalog:catalog");
+    const pkg = byId.get("java:demo.api:api");
+    const owner = byId.get("java:demo.api.ListReader:ListReader");
+    const method = byId.get("java:demo.api.ListReader#read:read(int)");
+    assert.equal(module.metadata.qualifiedName, "demo.catalog");
+    assert.equal(module.metadata.javadoc.reading.displayName, "demo.catalog");
+    assert.equal(module.signature, "module demo.catalog");
+    assert.equal(pkg.parentId, module.id);
+    assert.equal(owner.parentId, pkg.id);
+    assert.equal(method.parentId, owner.id);
+    assert.equal(method.signature, "public T read(int index)");
+    assert.equal(method.source.definedIn.position.line, 3);
+    assert.equal(method.metadata.javadoc.summaryInheritedFrom, "java:demo.api.Reader#read:read(int)");
+    assert.deepEqual(owner.metadata.javadoc.reading.typeRelations, [
+      { kind: "interface", label: "demo.api.Reader<T>", targetSymbolId: "java:demo.api.Reader:Reader" }
+    ]);
+  } finally {
+    await rm(tempRoot, { force: true, recursive: true });
+  }
+});

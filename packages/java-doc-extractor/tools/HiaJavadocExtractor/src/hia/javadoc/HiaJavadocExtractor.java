@@ -38,16 +38,20 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.ModuleElement;
 import javax.lang.model.element.Name;
 import javax.lang.model.element.PackageElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.element.TypeParameterElement;
 import javax.lang.model.element.VariableElement;
 import javax.lang.model.type.TypeMirror;
+import javax.lang.model.type.TypeKind;
 import javax.lang.model.util.Elements;
 import javax.lang.model.util.Types;
 import jdk.javadoc.doclet.Doclet;
@@ -130,6 +134,9 @@ public final class HiaJavadocExtractor implements Doclet {
     }
 
     // 等公开集合完整后才连接引用及摘要。Resolve links and summaries only after the public set is complete.
+    for (Map.Entry<Element, Symbol> entry : published.entrySet()) {
+      entry.getValue().reading = DeclarationReading.of(entry.getKey(), published, environment.getTypeUtils());
+    }
     new DocumentationSemantics(environment, published, artifact).apply();
     return artifact;
   }
@@ -142,7 +149,11 @@ public final class HiaJavadocExtractor implements Doclet {
 
     if (isSupportedElement(element)) {
       Symbol symbol = createSymbol(docTrees, element);
-      artifact.symbols.put(symbol.id, symbol);
+      // 同一工件的旧 ID 冲突须失败，避免同名模块替换已公开条目。
+      // Fail on conflicting legacy IDs rather than replacing an entry with a same-named module.
+      if (artifact.symbols.putIfAbsent(symbol.id, symbol) != null) {
+        throw new IllegalStateException("JAVADOC_LEGACY_SYMBOL_ID_COLLISION: " + symbol.id);
+      }
       published.put(element, symbol);
     }
 
@@ -197,7 +208,8 @@ public final class HiaJavadocExtractor implements Doclet {
     symbol.kind = toSymbolKind(element.getKind());
     symbol.elementKind = element.getKind().name();
     symbol.name = element.getSimpleName().toString();
-    symbol.qualifiedName = qualifiedName(element);
+    symbol.qualifiedName = element instanceof ModuleElement
+        ? ((ModuleElement) element).getQualifiedName().toString() : qualifiedName(element);
     symbol.signature = signature(element);
     // 公共工件收录注释前核对真实源文件。Check the physical source before collecting comments for publication.
     symbol.source = readSource(docTrees, element);
@@ -930,6 +942,128 @@ public final class HiaJavadocExtractor implements Doclet {
     }
   }
 
+
+  /**
+   * 编译器提供阅读名称和声明，既有公开标识沿用历史签名。
+   * Compiler-backed labels and declarations leave established public identities on their legacy signatures.
+   */
+  private static final class DeclarationReading {
+    String displayName;
+    String declaration;
+    String parentId;
+    boolean unnamedModule;
+    final List<String> relations = new ArrayList<>();
+
+    /** 使用已收录外层元素的身份；外部类型关系只提供可阅读的名称。
+     * Uses published owner identities and keeps external type relations readable by name.
+     */
+    static DeclarationReading of(Element element, Map<Element, Symbol> published, Types types) {
+      DeclarationReading reading = new DeclarationReading();
+      Element enclosing = element.getEnclosingElement();
+      Symbol parent = published.get(enclosing);
+      reading.parentId = parent == null ? null : parent.id;
+      if (element instanceof ModuleElement) {
+        ModuleElement module = (ModuleElement) element;
+        reading.unnamedModule = module.isUnnamed();
+        reading.displayName = module.getQualifiedName().toString();
+        reading.declaration = reading.unnamedModule ? null : "module " + reading.displayName;
+        return reading;
+      }
+      if (element instanceof PackageElement) {
+        reading.displayName = ((PackageElement) element).getQualifiedName().toString();
+        reading.declaration = reading.displayName.isEmpty() ? null : "package " + reading.displayName;
+        return reading;
+      }
+
+      // 编译器的修饰符用于展示，与 ID 构造完全独立。Modifiers are display facts independent of IDs.
+      String modifiers = element.getModifiers().stream().map(Modifier::toString).collect(Collectors.joining(" "));
+      String prefix = modifiers.isEmpty() ? "" : modifiers + " ";
+      if (element instanceof TypeElement) {
+        TypeElement type = (TypeElement) element;
+        reading.displayName = type.getSimpleName() + typeParameters(type.getTypeParameters(), false);
+        String kind = type.getKind() == ElementKind.ANNOTATION_TYPE ? "@interface" : type.getKind().name().toLowerCase(Locale.ROOT);
+        reading.declaration = prefix + kind + " " + type.getSimpleName() + typeParameters(type.getTypeParameters(), true);
+        TypeMirror base = type.getSuperclass();
+        List<? extends TypeMirror> interfaces = type.getInterfaces();
+        if (type.getKind() == ElementKind.CLASS && base.getKind() != TypeKind.NONE
+            && !"java.lang.Object".equals(base.toString())) {
+          reading.relations.add(relation("base", base, published, types));
+          reading.declaration += " extends " + base;
+        }
+        for (TypeMirror contract : interfaces) {
+          reading.relations.add(relation("interface", contract, published, types));
+        }
+        if (!interfaces.isEmpty() && type.getKind() != ElementKind.ANNOTATION_TYPE) {
+          reading.declaration += (type.getKind().isInterface() ? " extends " : " implements ")
+              + interfaces.stream().map(TypeMirror::toString).collect(Collectors.joining(", "));
+        }
+        return reading;
+      }
+
+      if (element instanceof ExecutableElement) {
+        ExecutableElement executable = (ExecutableElement) element;
+        boolean constructor = executable.getKind() == ElementKind.CONSTRUCTOR;
+        String name = constructor ? enclosing.getSimpleName().toString() : executable.getSimpleName().toString();
+        List<? extends VariableElement> parameters = executable.getParameters();
+        List<String> parameterTypes = new ArrayList<>();
+        List<String> declarations = new ArrayList<>();
+        for (int index = 0; index < parameters.size(); index += 1) {
+          VariableElement parameter = parameters.get(index);
+          String parameterType = parameter.asType().toString();
+          // 变长参数在 JDK 中仍是数组镜像。Varargs retain an array type mirror in the JDK.
+          if (executable.isVarArgs() && index + 1 == parameters.size() && parameterType.endsWith("[]")) {
+            parameterType = parameterType.substring(0, parameterType.length() - 2) + "...";
+          }
+          parameterTypes.add(parameterType);
+          declarations.add(parameterType + " " + parameter.getSimpleName());
+        }
+        String generics = typeParameters(executable.getTypeParameters(), true);
+        reading.displayName = name + "(" + join(parameterTypes, ", ") + ")";
+        reading.declaration = prefix + (generics.isEmpty() ? "" : generics + " ")
+            + (constructor ? "" : executable.getReturnType() + " ") + name + "(" + join(declarations, ", ") + ")";
+        if (!executable.getThrownTypes().isEmpty()) {
+          reading.declaration += " throws "
+              + executable.getThrownTypes().stream().map(TypeMirror::toString).collect(Collectors.joining(", "));
+        }
+        return reading;
+      }
+
+      reading.displayName = element.getSimpleName().toString();
+      // 字段只呈现声明而不复制初始化表达式。Fields show their declarations without copying initializers.
+      reading.declaration = element.getKind() == ElementKind.ENUM_CONSTANT
+          ? reading.displayName : prefix + element.asType() + " " + reading.displayName;
+      return reading;
+    }
+
+    /** 文本标签简写类型参数，声明保留上界。 Labels abbreviate type parameters; declarations retain their bounds. */
+    private static String typeParameters(List<? extends TypeParameterElement> parameters, boolean includeBounds) {
+      if (parameters.isEmpty()) return "";
+      List<String> names = new ArrayList<>();
+      for (TypeParameterElement parameter : parameters) {
+        String bounds = parameter.getBounds().stream().map(TypeMirror::toString)
+            .filter(bound -> !"java.lang.Object".equals(bound)).collect(Collectors.joining(" & "));
+        names.add(parameter.getSimpleName() + (includeBounds && !bounds.isEmpty() ? " extends " + bounds : ""));
+      }
+      return "<" + join(names, ", ") + ">";
+    }
+
+    /** 使用真实元素绑定类型链接。 Uses the actual compiler element for type links. */
+    private static String relation(String kind, TypeMirror mirror, Map<Element, Symbol> published, Types types) {
+      Symbol target = published.get(types.asElement(mirror));
+      return "{\"kind\":" + jsonString(kind) + ",\"label\":" + jsonString(mirror.toString())
+          + (target == null ? "" : ",\"targetSymbolId\":" + jsonString(target.id)) + "}";
+    }
+
+    String toJson() {
+      StringBuilder builder = new StringBuilder("{\"displayName\":").append(jsonString(displayName));
+      if (declaration != null) builder.append(",\"declaration\":").append(jsonString(declaration));
+      if (parentId != null) builder.append(",\"parentId\":").append(jsonString(parentId));
+      if (unnamedModule) builder.append(",\"unnamedModule\":true");
+      if (!relations.isEmpty()) builder.append(",\"typeRelations\":[").append(join(relations, ",")).append("]");
+      return builder.append("}").toString();
+    }
+  }
+
   private static final class Symbol {
     String id;
     String kind;
@@ -939,6 +1073,7 @@ public final class HiaJavadocExtractor implements Doclet {
     String signature;
     Comment comment;
     Source source;
+    DeclarationReading reading;
 
     String toJson() {
       StringBuilder builder = new StringBuilder();
@@ -951,6 +1086,7 @@ public final class HiaJavadocExtractor implements Doclet {
       builder.append("\"signature\":").append(jsonString(signature)).append(",");
       builder.append("\"comment\":").append(comment == null ? "null" : comment.toJson()).append(",");
       builder.append("\"source\":").append(source == null ? "null" : source.toJson());
+      if (reading != null) builder.append(",\"reading\":").append(reading.toJson());
       builder.append("}");
       return builder.toString();
     }

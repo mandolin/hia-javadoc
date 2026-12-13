@@ -149,14 +149,46 @@ function toHiaSymbol(symbol, defaultLocale, sourcePresentationPolicy, symbolIds)
     }
   }
   const javadoc = buildDocumentationSemantics(symbol, symbolIds);
-  if (javadoc) {
-    node.metadata.javadoc = javadoc;
+  const reading = readJavaDocDeclaration(symbol, symbolIds);
+  if (reading?.parentId) node.parentId = reading.parentId;
+  if (reading?.declaration) node.signature = reading.declaration;
+  if (javadoc || reading) {
+    node.metadata.javadoc = { ...javadoc, ...(reading ? { reading } : {}) };
   }
   if (text) {
     node.summary = text;
   }
 
   return node;
+}
+
+/**
+ * @lang zh-CN 只投影完整声明及已收录的上级和类型关系。旧工件缺少证明时不从名称补造。
+ * @lang en Projects declaration evidence and published owner and type relations without inventing proof for older inputs.
+ * @param {object} symbol <lang><zh-CN>JavaDoc 提取符号。</zh-CN><en>JavaDoc extraction symbol.</en></lang>
+ * @param {Set<string>} symbolIds <lang><zh-CN>同一工件内公开符号的身份。</zh-CN><en>Published symbol identities in this artifact.</en></lang>
+ * @returns {object|undefined} <lang><zh-CN>兼容阅读字段。</zh-CN><en>Compatible optional reading fields.</en></lang>
+ */
+function readJavaDocDeclaration(symbol, symbolIds) {
+  const value = symbol.reading;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const parentId = symbolIds.has(value.parentId) && value.parentId !== symbol.id ? value.parentId : undefined;
+  const displayName = nonEmpty(value.displayName);
+  const declaration = nonEmpty(value.declaration);
+  const typeRelations = [];
+  for (const relation of Array.isArray(value.typeRelations) ? value.typeRelations : []) {
+    const label = nonEmpty(relation?.label);
+    if (!label || (relation.kind !== "base" && relation.kind !== "interface")) continue;
+    const target = symbolIds.has(relation.targetSymbolId) ? { targetSymbolId: relation.targetSymbolId } : {};
+    typeRelations.push({ kind: relation.kind, label, ...target });
+  }
+  return {
+    ...(displayName ? { displayName } : {}),
+    ...(declaration ? { declaration } : {}),
+    ...(parentId ? { parentId } : {}),
+    ...(value.unnamedModule === true && symbol.kind === "java-module" ? { unnamedModule: true } : {}),
+    ...(typeRelations.length > 0 ? { typeRelations } : {})
+  };
 }
 
 /**
