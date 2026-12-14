@@ -15,6 +15,8 @@ test("all five frozen archives are pinned in dependency order", () => {
   clone.archives[1].dependencies["@hia-doc/javadoc-runner"] = "0.1.1";
   assert.throws(() => validateJavaDocFirstRelease(clone));
   assert.throws(() => validateJavaDocFirstRelease({ ...plan, archives: plan.archives.slice(1) }));
+  assert.throws(() => validateJavaDocFirstRelease({ ...plan, stageApproved: true, approvedStagePackage: null }));
+  assert.throws(() => validateJavaDocFirstRelease({ ...plan, stageApproved: false, approvedStagePackage: plan.waves[0][0] }));
 });
 test("default, invalid-ref and wrong-wave staging attempts are denied", () => {
   const env = {
@@ -22,8 +24,13 @@ test("default, invalid-ref and wrong-wave staging attempts are denied", () => {
     GITHUB_WORKFLOW_REF: plan.repository + "/.github/workflows/npm-trusted-publish.yml@refs/heads/main",
     JAVADOC_WAVE: "2", JAVADOC_PACKAGE: "@hia-doc/javadoc-adapter", JAVADOC_CONFIRMATION: "stage @hia-doc/javadoc-adapter"
   };
-  assert.throws(() => selectApprovedJavaDocWave(plan, env), /approval/);
-  const approved = { ...plan, stageApproved: true };
+  const closed = { ...plan, stageApproved: false, approvedStagePackage: null };
+  assert.throws(() => selectApprovedJavaDocWave(closed, env), /approval/);
+  const approved = { ...plan, stageApproved: true, approvedStagePackage: env.JAVADOC_PACKAGE };
+  const sibling = "@hia-doc/java-doc-extractor";
+  assert.throws(() => selectApprovedJavaDocWave(approved, {
+    ...env, JAVADOC_PACKAGE: sibling, JAVADOC_CONFIRMATION: "stage " + sibling
+  }), /individually approved package/);
   assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, GITHUB_EVENT_NAME: "push" }));
   assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, GITHUB_REF: "refs/heads/release/wp174-java-first" }));
   assert.throws(() => selectApprovedJavaDocWave(approved, { ...env, JAVADOC_CONFIRMATION: "stage @hia-doc/javadoc-spec" }));

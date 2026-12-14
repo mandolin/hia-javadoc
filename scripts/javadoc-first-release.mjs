@@ -31,6 +31,11 @@ export function validateJavaDocFirstRelease(plan) {
   assert.match(plan.sourceCommit, /^[a-f0-9]{40}$/u);
   assert.deepEqual(plan.waves, waveOrder.map(wave => wave.map(name => prefix + name)));
   assert.deepEqual(plan.archives.map(entry => entry.name), plan.waves.flat());
+  if (plan.stageApproved) {
+    assert(plan.waves.flat().includes(plan.approvedStagePackage), "Approval must identify one frozen package.");
+  } else {
+    assert.equal(plan.approvedStagePackage, null, "A closed approval must have no package.");
+  }
   assert.deepEqual(plan.publicPortal.map(item => item.name), portalOrder);
   for (const entry of plan.publicPortal) {
     assert.equal(entry.version, "1.1.0");
@@ -57,8 +62,8 @@ export function validateJavaDocFirstRelease(plan) {
 }
 
 /**
- * @lang zh-CN 暂存的三项授权条件分别来自默认分支、维护者调度和版本化批次审批。
- * @lang en Independently require the default branch, an explicit maintainer dispatch and versioned batch approval.
+ * @lang zh-CN 暂存须由默认分支显式调度，且选中的包须匹配版本化单包批准。
+ * @lang en Require explicit default-branch dispatch and a versioned approval for the selected package.
  */
 export function selectApprovedJavaDocWave(plan, env) {
   assert.equal(env.GITHUB_REPOSITORY, owner);
@@ -71,6 +76,7 @@ export function selectApprovedJavaDocWave(plan, env) {
   // <lang><zh-CN>每次调用只处理一个包，超时后可先核对该包，其同波次同伴仍可单独继续。</zh-CN><en>One package per invocation allows a timed-out target to be reconciled while siblings can proceed independently.</en></lang>
   const selected = plan.waves[position].find(name => name === env.JAVADOC_PACKAGE);
   assert(selected, "The target must be a package in the requested wave.");
+  assert.equal(selected, plan.approvedStagePackage, "The target must match the individually approved package.");
   assert.equal(env.JAVADOC_CONFIRMATION, "stage " + selected);
   return { selected, previous: plan.waves.slice(0, position).flat() };
 }
@@ -159,7 +165,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       portal.push({ name: item.name, version: item.version, exactArchivePublished: result.packument?.versions[item.version]?.dist?.integrity === item.integrity });
     }
   }
-  const receipt = { mode, sourceCommit: plan.sourceCommit, stageApproved: plan.stageApproved, archives: plan.archives, packages, portal };
+  const receipt = { mode, sourceCommit: plan.sourceCommit, stageApproved: plan.stageApproved, approvedStagePackage: plan.approvedStagePackage, archives: plan.archives, packages, portal };
   writeFileSync(path.join(out, "receipt.json"), JSON.stringify(receipt, null, 2) + "\n", { flag: "wx" });
   console.log(JSON.stringify(receipt));
   if (stage) await stageApprovedWave(plan, out, npm, stage);

@@ -2,6 +2,7 @@
   "repository": "mandolin/hia-javadoc",
   "sourceCommit": "bf9629e24428152f1ee0c95e01dbd14f15770b7c",
   "stageApproved": false,
+  "approvedStagePackage": null,
   "publicPortal": [
     {
       "name": "@hia-doc/theme-default",
